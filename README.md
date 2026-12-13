@@ -5,8 +5,8 @@ self-hosted runners for one organization. It does not require the gh CLI. All
 GitHub operations use the REST API directly.
 
 The current release is focused on Linux with systemd. The code builds on
-Windows 10 and later and the GPU check is portable, but Windows service
-deployment is not implemented yet.
+Windows 10 and later and the host capability checks are portable, but Windows
+service deployment is not implemented yet.
 
 ## What it does
 
@@ -14,7 +14,8 @@ deployment is not implemented yet.
   ORG-runner-MACHINEHASH-RANDOM. The machine hash is stable for the machine;
   the last four characters are random.
 - Uses a TOML configuration file, including the organization token.
-- Checks for NVIDIA GPUs with nvidia-smi and adds GPU labels.
+- Checks for NVIDIA GPUs, the driver CUDA version, and a reachable Docker
+  daemon, and adds the corresponding runner labels.
 - Downloads the Actions runner once and hard-links its immutable files into
   every runner directory. The runner auto-updater is disabled.
 - Runs each runner as a separate systemd service.
@@ -26,8 +27,8 @@ deployment is not implemented yet.
 ## Requirements
 
 - Linux: Ubuntu 24.04 or newer with systemd.
-- Windows: builds and GPU detection only in this version. start, stop, enable,
-  and disable report that service management is not implemented.
+- Windows: builds and host capability detection only in this version. start,
+  stop, enable, and disable report that service management is not implemented.
 - Go 1.23 or newer to build from source.
 - An organization fine-grained token with "Read and write access to
   organization self-hosted runners".
@@ -77,7 +78,7 @@ Important settings:
 | runner.download_sha256 | Optional archive checksum | empty |
 | gpu.enabled | Run nvidia-smi checks | true |
 | gpu.require | Fail new runner creation without an NVIDIA GPU | false |
-| gpu.add_labels | Publish detected GPU labels | true |
+| gpu.add_labels | Publish detected GPU and CUDA labels | true |
 | service.scope | auto, system, or user | auto |
 | service.enable_on_start | Enable units when start creates them | false |
 | network.timeout | GitHub API timeout | 60s |
@@ -111,7 +112,17 @@ already managed, use stop first.
 
 Every new runner is registered immediately and can accept matching jobs.
 Runner labels include the GitHub default labels plus ghrd and, when detected,
-gpu, nvidia, nvidia-<model>, and vram-<size>gb.
+gpu, nvidia, nvidia-<model>, vram-<size>gb, cuda12, and docker.
+
+The docker label is added only when both the docker CLI and its daemon are
+usable. The cuda12 label is added when nvidia-smi reports CUDA 12.0 or newer;
+newer major versions are intentionally included because they remain compatible
+with CUDA 12 workloads. All GPU-derived labels, including cuda12, are controlled
+by gpu.enabled and gpu.add_labels. The docker label is independent of those
+settings.
+
+Labels are fixed when a runner registers. Existing runners do not receive new
+capability labels automatically; use stop and start to recreate them.
 
 ### stop
 
@@ -159,9 +170,20 @@ as root only when you invoked ghrd as root.
 ./ghrd gpu
 ```
 
-Runs nvidia-smi and prints devices, driver version, and the labels ghrd would
-add. It does not require GitHub access, but it does load the TOML configuration.
-It exits with status 1 if no NVIDIA GPU is available.
+Runs nvidia-smi and prints devices, driver version, CUDA version, and the GPU
+labels ghrd would add. It does not require GitHub access, but it does load the
+TOML configuration. It exits with status 1 if no NVIDIA GPU is available.
+
+### check
+
+```sh
+./ghrd check
+```
+
+Checks the NVIDIA GPU, CUDA version, and Docker daemon, then prints the exact
+labels a new runner would receive. It does not contact GitHub or require a
+token, but it does load the TOML configuration. It exits with status 1 only when
+gpu.require is true and no NVIDIA GPU is available.
 
 ## Runner identity and files
 
