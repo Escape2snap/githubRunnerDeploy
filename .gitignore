@@ -1,0 +1,10 @@
+# Build artifacts
+/ghrd
+/ghrd.exe
+/dist/
+/coverage.out
+*.test
+
+# Local runtime configuration contains a GitHub token.
+/ghrd.toml
+/.tmp/
