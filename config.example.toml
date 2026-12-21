@@ -18,6 +18,10 @@ version = "2.338.2"
 # /home/you/.local/share/ghrd, and set service.scope = "user".
 install_dir = "/var/lib/ghrd"
 work_folder = "_work"
+# Shared tool cache for all managed runners (RUNNER_TOOL_CACHE and
+# AGENT_TOOLSDIRECTORY). Defaults to <install_dir>/tool-cache. Set to "" to
+# keep the per-runner _work/_tool cache behavior.
+tool_cache = "/var/lib/ghrd/tool-cache"
 # Always added: ghrd. GPU, CUDA, and Docker labels are added when detected.
 extra_labels = []
 download_url = "https://github.com/actions/runner/releases/download/v{version}/actions-runner-linux-x64-{version}.tar.gz"

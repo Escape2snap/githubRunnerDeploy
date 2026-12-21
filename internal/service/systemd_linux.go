@@ -243,7 +243,7 @@ func renderUnit(spec Spec, scope string) string {
 		description = "GitHub Actions runner " + spec.Name
 	}
 	runScript := filepath.Join(spec.WorkingDir, "run.sh")
-	return strings.Join([]string{
+	lines := []string{
 		"[Unit]",
 		"Description=" + systemdEscape(description),
 		"After=network-online.target",
@@ -254,14 +254,23 @@ func renderUnit(spec Spec, scope string) string {
 		"WorkingDirectory=" + systemdEscape(spec.WorkingDir),
 		"ExecStart=/bin/bash " + systemdQuote(runScript),
 		"Environment=RUNNER_ALLOW_RUNASROOT=1",
+	}
+	if spec.ToolCache != "" {
+		lines = append(lines,
+			"Environment="+systemdQuote("RUNNER_TOOL_CACHE="+spec.ToolCache),
+			"Environment="+systemdQuote("AGENT_TOOLSDIRECTORY="+spec.ToolCache),
+		)
+	}
+	lines = append(lines,
 		"Restart=on-failure",
 		"RestartSec=5",
 		"TimeoutStopSec=60",
 		"",
 		"[Install]",
-		"WantedBy=" + wantedBy,
+		"WantedBy="+wantedBy,
 		"",
-	}, "\n")
+	)
+	return strings.Join(lines, "\n")
 }
 
 func systemdQuote(value string) string {

@@ -56,6 +56,7 @@ type RunnerConfig struct {
 	Version        string   `toml:"version"`
 	InstallDir     string   `toml:"install_dir"`
 	WorkFolder     string   `toml:"work_folder"`
+	ToolCache      string   `toml:"tool_cache"`
 	ExtraLabels    []string `toml:"extra_labels"`
 	DownloadURL    string   `toml:"download_url"`
 	DownloadSHA256 string   `toml:"download_sha256"`
@@ -95,6 +96,7 @@ func Defaults() Config {
 			Version:    DefaultRunnerVer,
 			InstallDir: installDir,
 			WorkFolder: "_work",
+			ToolCache:  filepath.Join(installDir, "tool-cache"),
 		},
 		GPU: GPUConfig{
 			Enabled:   true,
@@ -134,13 +136,13 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("unknown configuration keys: %s", strings.Join(keys, ", "))
 	}
 	cfg.Path = abs
-	if err := cfg.finalize(filepath.Dir(abs)); err != nil {
+	if err := cfg.finalize(filepath.Dir(abs), meta.IsDefined("runner", "tool_cache")); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
 }
 
-func (c *Config) finalize(baseDir string) error {
+func (c *Config) finalize(baseDir string, toolCacheDefined bool) error {
 	c.GitHub.Organization = strings.TrimSpace(c.GitHub.Organization)
 	c.GitHub.Token = strings.TrimSpace(c.GitHub.Token)
 	c.GitHub.APIURL = strings.TrimRight(strings.TrimSpace(c.GitHub.APIURL), "/")
@@ -148,6 +150,7 @@ func (c *Config) finalize(baseDir string) error {
 	c.GitHub.APIVersion = strings.TrimSpace(c.GitHub.APIVersion)
 	c.Runner.Version = strings.TrimSpace(c.Runner.Version)
 	c.Runner.WorkFolder = strings.TrimSpace(c.Runner.WorkFolder)
+	c.Runner.ToolCache = strings.TrimSpace(c.Runner.ToolCache)
 	c.Runner.DownloadSHA256 = strings.ToLower(strings.TrimSpace(c.Runner.DownloadSHA256))
 	c.Service.Scope = strings.ToLower(strings.TrimSpace(c.Service.Scope))
 
@@ -161,6 +164,16 @@ func (c *Config) finalize(baseDir string) error {
 		return fmt.Errorf("runner.install_dir: %w", err)
 	}
 	c.Runner.InstallDir = expanded
+	if !toolCacheDefined {
+		c.Runner.ToolCache = filepath.Join(c.Runner.InstallDir, "tool-cache")
+	}
+	if c.Runner.ToolCache != "" {
+		expandedToolCache, err := expandPath(c.Runner.ToolCache, baseDir)
+		if err != nil {
+			return fmt.Errorf("runner.tool_cache: %w", err)
+		}
+		c.Runner.ToolCache = expandedToolCache
+	}
 	if c.Service.Scope == "" {
 		c.Service.Scope = "auto"
 	}
@@ -214,6 +227,14 @@ func (c *Config) Validate() error {
 	}
 	if strings.ContainsRune(c.Runner.WorkFolder, 0) {
 		return fmt.Errorf("runner.work_folder contains invalid characters")
+	}
+	if c.Runner.ToolCache != "" {
+		if !filepath.IsAbs(c.Runner.ToolCache) {
+			return fmt.Errorf("runner.tool_cache must be an absolute path or empty to disable")
+		}
+		if strings.ContainsAny(c.Runner.ToolCache, "\x00\n\r") {
+			return fmt.Errorf("runner.tool_cache contains invalid characters")
+		}
 	}
 	for _, label := range c.Runner.ExtraLabels {
 		if !labelPattern.MatchString(label) {

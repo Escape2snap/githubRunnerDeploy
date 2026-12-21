@@ -19,6 +19,9 @@ func (m *Manager) Enable(ctx context.Context, now bool) error {
 		return err
 	}
 	defer lock.Close()
+	if err := m.ensureToolCache(); err != nil {
+		return err
+	}
 	current, err := m.loadState()
 	if err != nil {
 		return err

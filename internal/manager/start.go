@@ -32,6 +32,9 @@ func (m *Manager) Start(ctx context.Context, count int) error {
 	}
 	defer lock.Close()
 
+	if err := m.ensureToolCache(); err != nil {
+		return err
+	}
 	current, err := m.loadState()
 	if err != nil {
 		return err

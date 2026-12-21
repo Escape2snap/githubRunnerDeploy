@@ -52,6 +52,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Runner.Version != DefaultRunnerVer {
 		t.Fatalf("runner version = %q", cfg.Runner.Version)
 	}
+	if want := filepath.Join(installDir, "tool-cache"); cfg.Runner.ToolCache != want {
+		t.Fatalf("tool cache = %q, want %q", cfg.Runner.ToolCache, want)
+	}
 	if !strings.Contains(cfg.Runner.DownloadURL, DefaultRunnerVer) {
 		t.Fatalf("download URL = %q", cfg.Runner.DownloadURL)
 	}
@@ -136,6 +139,44 @@ func TestRelativeInstallDir(t *testing.T) {
 	if cfg.Runner.InstallDir != want {
 		t.Fatalf("install dir = %q, want %q", cfg.Runner.InstallDir, want)
 	}
+}
+
+func TestToolCacheConfig(t *testing.T) {
+	installDir := t.TempDir()
+
+	t.Run("relative path expands from config directory", func(t *testing.T) {
+		path := writeConfig(t, minimalConfig(t, installDir)+"tool_cache = 'shared-tools'"+testNewline)
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(filepath.Dir(path), "shared-tools")
+		if cfg.Runner.ToolCache != want {
+			t.Fatalf("tool cache = %q, want %q", cfg.Runner.ToolCache, want)
+		}
+	})
+
+	t.Run("empty value disables shared cache", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, minimalConfig(t, installDir)+"tool_cache = ''"+testNewline))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Runner.ToolCache != "" {
+			t.Fatalf("tool cache = %q, want disabled", cfg.Runner.ToolCache)
+		}
+	})
+
+	t.Run("explicit absolute path is preserved", func(t *testing.T) {
+		shared := filepath.Join(t.TempDir(), "tools")
+		body := minimalConfig(t, installDir) + fmt.Sprintf("tool_cache = %q", shared) + testNewline
+		cfg, err := Load(writeConfig(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Runner.ToolCache != shared {
+			t.Fatalf("tool cache = %q, want %q", cfg.Runner.ToolCache, shared)
+		}
+	})
 }
 
 func TestUnknownKeyRejected(t *testing.T) {

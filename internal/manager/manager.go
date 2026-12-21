@@ -122,7 +122,32 @@ func (m *Manager) spec(runner state.Runner) service.Spec {
 		Name:        runner.Name,
 		Description: "GitHub Actions runner " + runner.Name,
 		WorkingDir:  filepath.Join(m.cfg.RunnerRoot(), runner.Name),
+		ToolCache:   m.cfg.Runner.ToolCache,
 	}
+}
+
+// ensureToolCache creates the shared runner tool cache directory when enabled.
+// An empty runner.tool_cache keeps the previous per-runner _work/_tool behavior.
+func (m *Manager) ensureToolCache() error {
+	path := m.cfg.Runner.ToolCache
+	if path == "" {
+		return nil
+	}
+	if info, err := os.Stat(path); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("shared tool cache %s is not a directory", path)
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect shared tool cache %s: %w", path, err)
+	}
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return fmt.Errorf("create shared tool cache %s: %w", path, err)
+	}
+	if err := os.Chmod(path, 0o700); err != nil {
+		return fmt.Errorf("secure shared tool cache %s: %w", path, err)
+	}
+	return nil
 }
 
 func (m *Manager) installer() (*install.Installer, error) {

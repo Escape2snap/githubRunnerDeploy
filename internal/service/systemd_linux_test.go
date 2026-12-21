@@ -14,6 +14,7 @@ func TestRenderUnit(t *testing.T) {
 	spec := Spec{
 		Name:       "example-org-runner-0123abcd-ac1d",
 		WorkingDir: "/var/lib/ghrd/runners/example-org-runner-0123abcd-ac1d",
+		ToolCache:  "/var/lib/ghrd/tool-cache",
 	}
 	unit := renderUnit(spec, "system")
 	for _, want := range []string{
@@ -22,6 +23,36 @@ func TestRenderUnit(t *testing.T) {
 		"ExecStart=/bin/bash " + strconv.Quote(spec.WorkingDir+"/run.sh"),
 		"WantedBy=multi-user.target",
 		"Environment=RUNNER_ALLOW_RUNASROOT=1",
+		`Environment="RUNNER_TOOL_CACHE=/var/lib/ghrd/tool-cache"`,
+		`Environment="AGENT_TOOLSDIRECTORY=/var/lib/ghrd/tool-cache"`,
+	} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("unit missing %q: %s", want, unit)
+		}
+	}
+}
+
+func TestRenderUnitWithoutToolCache(t *testing.T) {
+	spec := Spec{
+		Name:       "example-org-runner-0123abcd-ac1d",
+		WorkingDir: "/var/lib/ghrd/runners/example-org-runner-0123abcd-ac1d",
+	}
+	unit := renderUnit(spec, "system")
+	if strings.Contains(unit, "RUNNER_TOOL_CACHE") || strings.Contains(unit, "AGENT_TOOLSDIRECTORY") {
+		t.Fatalf("unit has tool cache env while disabled: %s", unit)
+	}
+}
+
+func TestRenderUnitToolCacheEscaping(t *testing.T) {
+	spec := Spec{
+		Name:       "example-org-runner-0123abcd-ac1d",
+		WorkingDir: "/var/lib/ghrd/runners/example-org-runner-0123abcd-ac1d",
+		ToolCache:  "/var/lib/ghrd/tool cache%x",
+	}
+	unit := renderUnit(spec, "system")
+	for _, want := range []string{
+		`Environment="RUNNER_TOOL_CACHE=/var/lib/ghrd/tool cache%%x"`,
+		`Environment="AGENT_TOOLSDIRECTORY=/var/lib/ghrd/tool cache%%x"`,
 	} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("unit missing %q: %s", want, unit)

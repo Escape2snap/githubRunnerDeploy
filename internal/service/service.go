@@ -11,6 +11,7 @@ type Spec struct {
 	Name        string
 	Description string
 	WorkingDir  string
+	ToolCache   string
 }
 
 // Manager is implemented by the platform service backend.

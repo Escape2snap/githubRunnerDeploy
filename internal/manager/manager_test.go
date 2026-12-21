@@ -1,10 +1,14 @@
 package manager
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"example.com/ghrd/internal/config"
 	"example.com/ghrd/internal/state"
 )
 
@@ -50,6 +54,44 @@ func TestAppendCleanupError(t *testing.T) {
 	}
 	if appendCleanupError(testError("operation"), nil).Error() != "operation" {
 		t.Fatal("nil cleanup changed error")
+	}
+}
+
+func TestEnsureToolCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shared", "tool-cache")
+	m := &Manager{cfg: &config.Config{Runner: config.RunnerConfig{ToolCache: path}}}
+	if err := m.ensureToolCache(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.IsDir() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
+		t.Fatalf("tool cache dir mode = %v, want directory 0700", info.Mode())
+	}
+	if err := m.ensureToolCache(); err != nil {
+		t.Fatalf("second ensure failed: %v", err)
+	}
+}
+
+func TestEnsureToolCacheDisabled(t *testing.T) {
+	m := &Manager{cfg: &config.Config{}}
+	if err := m.ensureToolCache(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSpecIncludesSharedToolCache(t *testing.T) {
+	cfg := &config.Config{Runner: config.RunnerConfig{InstallDir: t.TempDir(), ToolCache: "/var/lib/ghrd/tool-cache"}}
+	m := &Manager{cfg: cfg}
+	runner := state.Runner{Name: "example-org-runner-0123abcd-ac1d"}
+	spec := m.spec(runner)
+	if want := filepath.Join(cfg.RunnerRoot(), runner.Name); spec.WorkingDir != want {
+		t.Fatalf("working dir = %q, want %q", spec.WorkingDir, want)
+	}
+	if spec.ToolCache != cfg.Runner.ToolCache {
+		t.Fatalf("tool cache = %q, want %q", spec.ToolCache, cfg.Runner.ToolCache)
 	}
 }
 
