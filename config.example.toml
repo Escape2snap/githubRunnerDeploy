@@ -1,0 +1,47 @@
+# ghrd configuration example.
+# Copy this file to ghrd.toml and set the organization token.
+# Keep ghrd.toml private; it contains a GitHub token.
+
+[github]
+organization = "example-org"
+# Fine-grained PAT with "Read and write access to organization self-hosted runners".
+token = "github_pat_replace_with_org_self_hosted_runner_token"
+api_url = "https://api.github.com"
+web_url = "https://github.com"
+# The REST API version used by ghrd.
+api_version = "2026-03-10"
+
+[runner]
+version = "2.338.2"
+# Root-owned systemd services use /var/lib/ghrd. For a non-root user service,
+# change this to an absolute path under your home directory, for example
+# /home/you/.local/share/ghrd, and set service.scope = "user".
+install_dir = "/var/lib/ghrd"
+work_folder = "_work"
+# Always added: ghrd. GPU labels are added automatically when detected.
+extra_labels = []
+download_url = "https://github.com/actions/runner/releases/download/v{version}/actions-runner-linux-x64-{version}.tar.gz"
+# Optional: pin the archive SHA-256. Empty disables the checksum check.
+download_sha256 = ""
+
+[gpu]
+# Run nvidia-smi when creating runners and expose GPU labels.
+enabled = true
+# Refuse to create a new runner when nvidia-smi is unavailable.
+require = false
+# Add gpu, nvidia, model, and VRAM labels based on detected devices.
+add_labels = true
+
+[service]
+# auto: system when run as root, user otherwise.
+# system: requires root and installs units in /etc/systemd/system.
+# user: installs units in the user config directory.
+scope = "auto"
+# Also enable boot startup when start creates or repairs a service.
+enable_on_start = false
+start_timeout = "2m"
+stop_timeout = "30s"
+
+[network]
+timeout = "60s"
+download_timeout = "15m"

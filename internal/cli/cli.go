@@ -1,0 +1,345 @@
+// Package cli implements the ghrd command line interface.
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"example.com/ghrd/internal/config"
+	"example.com/ghrd/internal/gpu"
+	"example.com/ghrd/internal/manager"
+)
+
+var usageText = strings.Join([]string{
+	"ghrd - manage GitHub Actions self-hosted runners",
+	"",
+	"Usage:",
+	"  ghrd [-c FILE] <command> [arguments]",
+	"",
+	"Commands:",
+	"  ps                 Show managed runners and their current states",
+	"  start [N]          Ensure N managed runners are registered and online (default 1)",
+	"  stop [N|all]       Remove the newest N managed runners, or all (default all)",
+	"  enable [--now]     Enable systemd boot startup for all managed runners",
+	"  disable [--now]    Disable systemd boot startup for all managed runners",
+	"  gpu                Check for NVIDIA GPUs and show resulting labels",
+	"  version            Print the ghrd version",
+	"  help [command]     Show help",
+	"",
+	"Global options:",
+	"  -c, --config FILE  Configuration file (default: ghrd.toml, env: GHRD_CONFIG)",
+	"  -h, --help         Show help",
+	"      --version      Print the ghrd version",
+	"",
+	"Runner lifecycle:",
+	"  start N is an absolute target. It repairs existing services and creates",
+	"  registrations until N runners are managed. stop unregisters runners from",
+	"  GitHub, which revokes their runner credentials, and removes local services.",
+	"  enable and disable control boot startup only; disable --now stops services",
+	"  without unregistering them.",
+	"",
+}, "\n")
+
+type globalOptions struct {
+	configPath string
+	command    string
+	args       []string
+}
+
+// Run executes the CLI and returns a process exit code.
+func Run(args []string, version string, stdout, stderr io.Writer) int {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	options, showHelp, err := parseGlobal(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "ghrd: %v\n\n", err)
+		fmt.Fprint(stderr, usageText)
+		return 2
+	}
+	if showHelp {
+		fmt.Fprint(stdout, usageText)
+		return 0
+	}
+	if options.command == "version" {
+		if len(options.args) > 0 {
+			fmt.Fprintln(stderr, "ghrd: version does not accept arguments")
+			return 2
+		}
+		fmt.Fprintf(stdout, "ghrd %s\n", version)
+		return 0
+	}
+	if options.command == "help" {
+		if len(options.args) == 0 {
+			fmt.Fprint(stdout, usageText)
+			return 0
+		}
+		if printCommandHelp(stdout, options.args[0]) {
+			return 0
+		}
+		fmt.Fprintf(stderr, "ghrd: unknown command %q\n", options.args[0])
+		return 2
+	}
+	if hasHelp(options.args) && printCommandHelp(stdout, options.command) {
+		return 0
+	}
+	if !knownCommand(options.command) {
+		fmt.Fprintf(stderr, "ghrd: unknown command %q\n\n", options.command)
+		fmt.Fprint(stderr, usageText)
+		return 2
+	}
+	if options.command == "gpu" {
+		if len(options.args) > 0 {
+			fmt.Fprintln(stderr, "ghrd: gpu does not accept arguments")
+			return 2
+		}
+		return runGPU(options.configPath, stdout, stderr)
+	}
+	if options.command == "ps" && len(options.args) > 0 {
+		fmt.Fprintln(stderr, "ghrd: ps does not accept arguments")
+		return 2
+	}
+
+	cfg, err := config.Load(options.configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "ghrd: %v\n", err)
+		return 1
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	mgr, err := manager.New(cfg, stdout, stderr, version)
+	if err != nil {
+		fmt.Fprintf(stderr, "ghrd: %v\n", err)
+		return 1
+	}
+
+	switch options.command {
+	case "ps":
+		err = mgr.Status(ctx)
+	case "start":
+		var count int
+		count, err = parseStart(options.args)
+		if err != nil {
+			fmt.Fprintf(stderr, "ghrd: %v\n", err)
+			return 2
+		}
+		err = mgr.Start(ctx, count)
+	case "stop":
+		var count int
+		count, err = parseStop(options.args)
+		if err != nil {
+			fmt.Fprintf(stderr, "ghrd: %v\n", err)
+			return 2
+		}
+		err = mgr.Stop(ctx, count)
+	case "enable":
+		var now bool
+		now, err = parseNowFlag("enable", options.args)
+		if err != nil {
+			fmt.Fprintf(stderr, "ghrd: %v\n", err)
+			return 2
+		}
+		err = mgr.Enable(ctx, now)
+	case "disable":
+		var now bool
+		now, err = parseNowFlag("disable", options.args)
+		if err != nil {
+			fmt.Fprintf(stderr, "ghrd: %v\n", err)
+			return 2
+		}
+		err = mgr.Disable(ctx, now)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "ghrd: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func knownCommand(command string) bool {
+	switch command {
+	case "ps", "start", "stop", "enable", "disable", "gpu", "version", "help":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseGlobal(args []string) (globalOptions, bool, error) {
+	path := os.Getenv("GHRD_CONFIG")
+	if strings.TrimSpace(path) == "" {
+		path = config.DefaultPath
+	}
+	index := 0
+	for index < len(args) {
+		arg := args[index]
+		switch {
+		case arg == "-h" || arg == "--help":
+			return globalOptions{}, true, nil
+		case arg == "--version":
+			return globalOptions{command: "version"}, false, nil
+		case arg == "-c" || arg == "--config":
+			if index+1 >= len(args) {
+				return globalOptions{}, false, fmt.Errorf("%s requires a file path", arg)
+			}
+			path = args[index+1]
+			index += 2
+		case strings.HasPrefix(arg, "--config="):
+			path = strings.TrimPrefix(arg, "--config=")
+			if strings.TrimSpace(path) == "" {
+				return globalOptions{}, false, fmt.Errorf("--config requires a file path")
+			}
+			index++
+		case strings.HasPrefix(arg, "-"):
+			return globalOptions{}, false, fmt.Errorf("unknown global option %q", arg)
+		default:
+			if strings.TrimSpace(path) == "" {
+				return globalOptions{}, false, fmt.Errorf("configuration path is empty")
+			}
+			return globalOptions{
+				configPath: path,
+				command:    arg,
+				args:       args[index+1:],
+			}, false, nil
+		}
+	}
+	return globalOptions{}, true, nil
+}
+
+func parseStart(args []string) (int, error) {
+	if len(args) > 1 {
+		return 0, fmt.Errorf("start accepts at most one runner count")
+	}
+	if len(args) == 0 {
+		return 1, nil
+	}
+	count, err := strconv.Atoi(args[0])
+	if err != nil || count < 1 {
+		return 0, fmt.Errorf("runner count must be a positive integer")
+	}
+	return count, nil
+}
+
+func parseStop(args []string) (int, error) {
+	if len(args) > 1 {
+		return 0, fmt.Errorf("stop accepts a count or all")
+	}
+	if len(args) == 0 || strings.EqualFold(args[0], "all") {
+		return 0, nil
+	}
+	count, err := strconv.Atoi(args[0])
+	if err != nil || count < 1 {
+		return 0, fmt.Errorf("stop count must be a positive integer or all")
+	}
+	return count, nil
+}
+
+func parseNowFlag(command string, args []string) (bool, error) {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	now := flags.Bool("now", false, "start or stop services immediately")
+	if err := flags.Parse(args); err != nil {
+		return false, err
+	}
+	if len(flags.Args()) > 0 {
+		return false, fmt.Errorf("%s does not accept positional arguments", command)
+	}
+	return *now, nil
+}
+
+func hasHelp(args []string) bool {
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+func printCommandHelp(writer io.Writer, command string) bool {
+	switch command {
+	case "ps":
+		fmt.Fprintln(writer, "Usage: ghrd ps")
+		fmt.Fprintln(writer, "Show managed runners, GitHub status, systemd status, boot state, and GPU state.")
+	case "start":
+		fmt.Fprintln(writer, "Usage: ghrd start [N]")
+		fmt.Fprintln(writer, "Ensure exactly N managed runners are registered and running (default 1).")
+	case "stop":
+		fmt.Fprintln(writer, "Usage: ghrd stop [N|all]")
+		fmt.Fprintln(writer, "Stop and unregister the newest N managed runners, or all when omitted.")
+		fmt.Fprintln(writer, "Unregistering deletes the GitHub runner and revokes its runner token.")
+	case "enable":
+		fmt.Fprintln(writer, "Usage: ghrd enable [--now]")
+		fmt.Fprintln(writer, "Enable systemd boot startup for every managed runner. --now also starts them.")
+	case "disable":
+		fmt.Fprintln(writer, "Usage: ghrd disable [--now]")
+		fmt.Fprintln(writer, "Disable systemd boot startup. --now also stops services without unregistering runners.")
+	case "gpu":
+		fmt.Fprintln(writer, "Usage: ghrd gpu")
+		fmt.Fprintln(writer, "Run nvidia-smi, print detected devices, and show the labels ghrd would add.")
+	case "version":
+		fmt.Fprintln(writer, "Usage: ghrd version")
+		fmt.Fprintln(writer, "Print the ghrd version.")
+	case "help":
+		fmt.Fprintln(writer, "Usage: ghrd help [command]")
+	default:
+		return false
+	}
+	return true
+}
+
+func runGPU(configPath string, stdout, stderr io.Writer) int {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "ghrd: %v\n", err)
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	info := gpu.Detect(ctx)
+	fmt.Fprintln(stdout, "NVIDIA GPU check")
+	if !info.Available {
+		fmt.Fprintln(stdout, "status: unavailable")
+		if info.Tool != "" {
+			fmt.Fprintf(stdout, "tool: %s\n", info.Tool)
+		}
+		if info.Err != "" {
+			fmt.Fprintf(stdout, "reason: %s\n", info.Err)
+		}
+		return 1
+	}
+	fmt.Fprintln(stdout, "status: available")
+	fmt.Fprintf(stdout, "tool: %s\n", info.Tool)
+	writer := tabwriter.NewWriter(stdout, 0, 8, 2, ' ', 0)
+	fmt.Fprintln(writer, "INDEX\tNAME\tMEMORY_MB\tDRIVER")
+	for _, device := range info.Devices {
+		fmt.Fprintf(writer, "%d\t%s\t%d\t%s\n", device.Index, device.Name, device.MemoryMB, device.Driver)
+	}
+	if err := writer.Flush(); err != nil {
+		fmt.Fprintf(stderr, "ghrd: %v\n", err)
+		return 1
+	}
+	labels := gpu.Labels(info.Devices)
+	if cfg.GPU.AddLabels && cfg.GPU.Enabled {
+		fmt.Fprintf(stdout, "labels: %s\n", strings.Join(labels, ","))
+	} else {
+		fmt.Fprintln(stdout, "labels: disabled by configuration")
+	}
+	if cfg.GPU.Require {
+		fmt.Fprintln(stdout, "required: yes")
+	} else {
+		fmt.Fprintln(stdout, "required: no")
+	}
+	return 0
+}
