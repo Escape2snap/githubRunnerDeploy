@@ -43,6 +43,17 @@ func TestCommandHelp(t *testing.T) {
 	}
 }
 
+func TestCheckHelp(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"check", "--help"}, "dev", &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "ghrd check") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"wat"}, "dev", &stdout, &stderr)
@@ -155,6 +166,7 @@ func TestUnexpectedArguments(t *testing.T) {
 		{"version", "extra"},
 		{"ps", "extra"},
 		{"gpu", "extra"},
+		{"check", "extra"},
 	}
 	for _, args := range tests {
 		var stdout, stderr bytes.Buffer

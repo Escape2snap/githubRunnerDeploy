@@ -15,6 +15,7 @@ import (
 
 	"example.com/ghrd/internal/config"
 	"example.com/ghrd/internal/gpu"
+	"example.com/ghrd/internal/host"
 	"example.com/ghrd/internal/manager"
 )
 
@@ -31,6 +32,7 @@ var usageText = strings.Join([]string{
 	"  enable [--now]     Enable systemd boot startup for all managed runners",
 	"  disable [--now]    Disable systemd boot startup for all managed runners",
 	"  gpu                Check for NVIDIA GPUs and show resulting labels",
+	"  check              Check NVIDIA GPU, CUDA, Docker, and resulting labels",
 	"  version            Print the ghrd version",
 	"  help [command]     Show help",
 	"",
@@ -99,10 +101,13 @@ func Run(args []string, version string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usageText)
 		return 2
 	}
-	if options.command == "gpu" {
+	if options.command == "gpu" || options.command == "check" {
 		if len(options.args) > 0 {
-			fmt.Fprintln(stderr, "ghrd: gpu does not accept arguments")
+			fmt.Fprintf(stderr, "ghrd: %s does not accept arguments\n", options.command)
 			return 2
+		}
+		if options.command == "check" {
+			return runCheck(options.configPath, stdout, stderr)
 		}
 		return runGPU(options.configPath, stdout, stderr)
 	}
@@ -169,7 +174,7 @@ func Run(args []string, version string, stdout, stderr io.Writer) int {
 
 func knownCommand(command string) bool {
 	switch command {
-	case "ps", "start", "stop", "enable", "disable", "gpu", "version", "help":
+	case "ps", "start", "stop", "enable", "disable", "gpu", "check", "version", "help":
 		return true
 	default:
 		return false
@@ -287,7 +292,10 @@ func printCommandHelp(writer io.Writer, command string) bool {
 		fmt.Fprintln(writer, "Disable systemd boot startup. --now also stops services without unregistering runners.")
 	case "gpu":
 		fmt.Fprintln(writer, "Usage: ghrd gpu")
-		fmt.Fprintln(writer, "Run nvidia-smi, print detected devices, and show the labels ghrd would add.")
+		fmt.Fprintln(writer, "Run nvidia-smi, print devices and CUDA version, and show GPU labels.")
+	case "check":
+		fmt.Fprintln(writer, "Usage: ghrd check")
+		fmt.Fprintln(writer, "Check NVIDIA GPU, CUDA, and Docker availability and show the labels ghrd would add.")
 	case "version":
 		fmt.Fprintln(writer, "Usage: ghrd version")
 		fmt.Fprintln(writer, "Print the ghrd version.")
@@ -332,9 +340,19 @@ func runGPU(configPath string, stdout, stderr io.Writer) int {
 	}
 	labels := gpu.Labels(info.Devices)
 	if cfg.GPU.AddLabels && cfg.GPU.Enabled {
+		if info.CUDACompatible {
+			labels = append(labels, "cuda12")
+		}
 		fmt.Fprintf(stdout, "labels: %s\n", strings.Join(labels, ","))
 	} else {
 		fmt.Fprintln(stdout, "labels: disabled by configuration")
+	}
+	if info.CUDAVersion != "" {
+		fmt.Fprintf(stdout, "cuda: %s (cuda12 label: %s)\n", info.CUDAVersion, yesNo(info.CUDACompatible))
+	} else if info.CUDAErr != "" {
+		fmt.Fprintf(stdout, "cuda: unavailable (%s)\n", info.CUDAErr)
+	} else {
+		fmt.Fprintln(stdout, "cuda: unavailable")
 	}
 	if cfg.GPU.Require {
 		fmt.Fprintln(stdout, "required: yes")
@@ -342,4 +360,79 @@ func runGPU(configPath string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "required: no")
 	}
 	return 0
+}
+
+func runCheck(configPath string, stdout, stderr io.Writer) int {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "ghrd: %v\n", err)
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	report := host.Check(ctx)
+
+	fmt.Fprintln(stdout, "Host capability check")
+	if report.GPU.Available {
+		fmt.Fprintf(stdout, "GPU: available (%s)\n", report.GPU.Tool)
+		writer := tabwriter.NewWriter(stdout, 0, 8, 2, ' ', 0)
+		fmt.Fprintln(writer, "  INDEX\tNAME\tMEMORY_MB\tDRIVER")
+		for _, device := range report.GPU.Devices {
+			fmt.Fprintf(writer, "  %d\t%s\t%d\t%s\n", device.Index, device.Name, device.MemoryMB, device.Driver)
+		}
+		if err := writer.Flush(); err != nil {
+			fmt.Fprintf(stderr, "ghrd: %v\n", err)
+			return 1
+		}
+	} else {
+		fmt.Fprintf(stdout, "GPU: unavailable (%s)\n", report.GPU.Err)
+	}
+	switch {
+	case report.GPU.CUDAVersion != "":
+		fmt.Fprintf(stdout, "CUDA: %s (cuda12 label: %s)\n", report.GPU.CUDAVersion, yesNo(report.GPU.CUDACompatible))
+	case report.GPU.CUDAErr != "":
+		fmt.Fprintf(stdout, "CUDA: unavailable (%s)\n", report.GPU.CUDAErr)
+	default:
+		fmt.Fprintln(stdout, "CUDA: unavailable")
+	}
+	fmt.Fprintf(stdout, "Docker: %s\n", report.Docker.Summary())
+	if report.Docker.Installed && !report.Docker.Available && report.Docker.Err != "" {
+		fmt.Fprintf(stdout, "Docker reason: %s\n", report.Docker.Err)
+	}
+
+	includeGPU := cfg.GPU.Enabled && cfg.GPU.AddLabels
+	labels := uniqueLabels(append([]string{"ghrd"}, cfg.Runner.ExtraLabels...)...)
+	labels = uniqueLabels(append(labels, host.Labels(report.GPU, report.Docker, includeGPU)...)...)
+	fmt.Fprintf(stdout, "Labels: %s\n", strings.Join(labels, ","))
+	if cfg.GPU.Require {
+		fmt.Fprintln(stdout, "required: yes")
+	} else {
+		fmt.Fprintln(stdout, "required: no")
+	}
+	if cfg.GPU.Require && !report.GPU.Available {
+		return 1
+	}
+	return 0
+}
+
+func uniqueLabels(values ...string) []string {
+	seen := make(map[string]bool)
+	labels := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		key := strings.ToLower(value)
+		if value == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		labels = append(labels, value)
+	}
+	return labels
+}
+
+func yesNo(value bool) string {
+	if value {
+		return "yes"
+	}
+	return "no"
 }

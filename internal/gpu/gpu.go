@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -25,11 +26,16 @@ type Device struct {
 
 // Info is the result of an NVIDIA GPU check.
 type Info struct {
-	Available bool
-	Tool      string
-	Devices   []Device
-	Err       string
+	Available      bool
+	Tool           string
+	Devices        []Device
+	Err            string
+	CUDAVersion    string
+	CUDACompatible bool
+	CUDAErr        string
 }
+
+var cudaVersionPattern = regexp.MustCompile("(?i)CUDA(?:\\s+UMD)?\\s+Version:\\s*([0-9]+)\\.([0-9]+)")
 
 // Detect runs nvidia-smi with a short timeout and parses the installed GPUs.
 func Detect(ctx context.Context) Info {
@@ -63,7 +69,28 @@ func Detect(ctx context.Context) Info {
 	if len(devices) == 0 {
 		return Info{Tool: tool, Err: "nvidia-smi reported no GPUs"}
 	}
-	return Info{Available: true, Tool: tool, Devices: devices}
+	info := Info{Available: true, Tool: tool, Devices: devices}
+	cudaCtx, cudaCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cudaCancel()
+	cudaOutput, cudaErr := exec.CommandContext(cudaCtx, tool).Output()
+	if cudaErr != nil {
+		message := strings.TrimSpace(string(cudaOutput))
+		if exitErr, ok := cudaErr.(*exec.ExitError); ok {
+			if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
+				message = stderr
+			}
+		}
+		if message == "" {
+			message = cudaErr.Error()
+		}
+		info.CUDAErr = truncate(message, 500)
+	} else if version, err := ParseCUDAVersion(cudaOutput); err != nil {
+		info.CUDAErr = err.Error()
+	} else {
+		info.CUDAVersion = version
+		info.CUDACompatible = CUDA12Compatible(version)
+	}
+	return info
 }
 
 func findNVIDIASMI() string {
@@ -123,6 +150,28 @@ func Parse(output []byte) ([]Device, error) {
 		})
 	}
 	return devices, nil
+}
+
+// ParseCUDAVersion extracts the driver's CUDA version from nvidia-smi output.
+func ParseCUDAVersion(output []byte) (string, error) {
+	matches := cudaVersionPattern.FindSubmatch(output)
+	if len(matches) != 3 {
+		return "", fmt.Errorf("nvidia-smi did not report a CUDA version")
+	}
+	return string(matches[1]) + "." + string(matches[2]), nil
+}
+
+// CUDA12Compatible reports whether a CUDA version is 12.x or newer.
+func CUDA12Compatible(version string) bool {
+	parts := strings.SplitN(version, ".", 2)
+	if len(parts) == 0 {
+		return false
+	}
+	major, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return false
+	}
+	return major >= 12
 }
 
 // Labels returns stable, ASCII-only labels for the detected GPUs.

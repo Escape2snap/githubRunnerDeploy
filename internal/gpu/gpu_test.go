@@ -58,3 +58,59 @@ func TestLabelsAreDeduplicated(t *testing.T) {
 		seen[label] = true
 	}
 }
+
+func TestParseCUDAVersion(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   string
+		ok     bool
+	}{
+		{
+			name:   "classic header",
+			output: "| NVIDIA-SMI 550.54       Driver Version: 550.54       CUDA Version: 12.4     |\n",
+			want:   "12.4",
+			ok:     true,
+		},
+		{
+			name:   "umd header",
+			output: "| NVIDIA-SMI 621.47       KMD Version: 621.47       CUDA UMD Version: 13.5     |\n",
+			want:   "13.5",
+			ok:     true,
+		},
+		{
+			name:   "missing",
+			output: "| NVIDIA-SMI 550.54       Driver Version: 550.54 |\n",
+			ok:     false,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := ParseCUDAVersion([]byte(test.output))
+			if test.ok && err != nil {
+				t.Fatal(err)
+			}
+			if !test.ok && err == nil {
+				t.Fatal("expected error")
+			}
+			if got != test.want {
+				t.Fatalf("version = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestCUDA12Compatible(t *testing.T) {
+	tests := map[string]bool{
+		"11.8": false,
+		"12.0": true,
+		"12.4": true,
+		"13.5": true,
+		"":     false,
+	}
+	for version, want := range tests {
+		if got := CUDA12Compatible(version); got != want {
+			t.Fatalf("CUDA12Compatible(%q) = %v, want %v", version, got, want)
+		}
+	}
+}

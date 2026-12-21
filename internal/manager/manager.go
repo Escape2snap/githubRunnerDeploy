@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"example.com/ghrd/internal/config"
+	"example.com/ghrd/internal/docker"
 	"example.com/ghrd/internal/github"
 	"example.com/ghrd/internal/gpu"
+	"example.com/ghrd/internal/host"
 	"example.com/ghrd/internal/install"
 	"example.com/ghrd/internal/lock"
 	"example.com/ghrd/internal/naming"
@@ -140,24 +142,30 @@ func (m *Manager) installer() (*install.Installer, error) {
 
 func (m *Manager) runnerLabels(ctx context.Context) ([]string, []string, error) {
 	labels := mergeLabels(append([]string{"ghrd"}, m.cfg.Runner.ExtraLabels...)...)
-	if !m.cfg.GPU.Enabled {
-		return labels, nil, nil
+	dockerInfo := docker.Detect(ctx)
+	if dockerInfo.Installed && !dockerInfo.Available {
+		fmt.Fprintf(m.errOut, "warning: Docker is installed but its daemon is unavailable: %s\n", dockerInfo.Err)
+		fmt.Fprintln(m.errOut, "warning: docker label will not be added")
 	}
-	info := gpu.Detect(ctx)
-	if !info.Available {
-		if m.cfg.GPU.Require {
-			return nil, nil, fmt.Errorf("NVIDIA GPU is required but the check failed: %s", info.Err)
+
+	var gpuInfo gpu.Info
+	if m.cfg.GPU.Enabled {
+		gpuInfo = gpu.Detect(ctx)
+		if !gpuInfo.Available {
+			if m.cfg.GPU.Require {
+				return nil, nil, fmt.Errorf("NVIDIA GPU is required but the check failed: %s", gpuInfo.Err)
+			}
+			fmt.Fprintf(m.errOut, "warning: NVIDIA GPU check failed: %s\n", gpuInfo.Err)
+			fmt.Fprintln(m.errOut, "warning: starting runner without GPU labels")
+		} else if m.cfg.GPU.AddLabels && gpuInfo.CUDAErr != "" {
+			fmt.Fprintf(m.errOut, "warning: CUDA version check failed: %s\n", gpuInfo.CUDAErr)
+			fmt.Fprintln(m.errOut, "warning: cuda12 label will not be added")
 		}
-		fmt.Fprintf(m.errOut, "warning: NVIDIA GPU check failed: %s\n", info.Err)
-		fmt.Fprintln(m.errOut, "warning: starting runner without GPU labels")
-		return labels, nil, nil
 	}
-	gpuNames := make([]string, 0, len(info.Devices))
-	for _, device := range info.Devices {
+	labels = mergeLabels(append(labels, host.Labels(gpuInfo, dockerInfo, m.cfg.GPU.Enabled && m.cfg.GPU.AddLabels)...)...)
+	gpuNames := make([]string, 0, len(gpuInfo.Devices))
+	for _, device := range gpuInfo.Devices {
 		gpuNames = append(gpuNames, device.Name)
-	}
-	if m.cfg.GPU.AddLabels {
-		labels = mergeLabels(append(labels, gpu.Labels(info.Devices)...)...)
 	}
 	return labels, gpuNames, nil
 }

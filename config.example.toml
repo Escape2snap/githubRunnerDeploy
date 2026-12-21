@@ -18,7 +18,7 @@ version = "2.338.2"
 # /home/you/.local/share/ghrd, and set service.scope = "user".
 install_dir = "/var/lib/ghrd"
 work_folder = "_work"
-# Always added: ghrd. GPU labels are added automatically when detected.
+# Always added: ghrd. GPU, CUDA, and Docker labels are added when detected.
 extra_labels = []
 download_url = "https://github.com/actions/runner/releases/download/v{version}/actions-runner-linux-x64-{version}.tar.gz"
 # Optional: pin the archive SHA-256. Empty disables the checksum check.
@@ -29,7 +29,8 @@ download_sha256 = ""
 enabled = true
 # Refuse to create a new runner when nvidia-smi is unavailable.
 require = false
-# Add gpu, nvidia, model, and VRAM labels based on detected devices.
+# Add gpu, nvidia, model, VRAM, and cuda12 labels based on detected devices.
+# A usable Docker daemon adds the docker label independently of this setting.
 add_labels = true
 
 [service]
