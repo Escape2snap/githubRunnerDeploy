@@ -261,6 +261,9 @@ func renderUnit(spec Spec, scope string) string {
 			"Environment="+systemdQuote("AGENT_TOOLSDIRECTORY="+spec.ToolCache),
 		)
 	}
+	if spec.BuildxBuilder != "" {
+		lines = append(lines, "Environment="+systemdQuote("BUILDX_BUILDER="+spec.BuildxBuilder))
+	}
 	lines = append(lines,
 		"Restart=on-failure",
 		"RestartSec=5",

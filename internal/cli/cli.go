@@ -32,7 +32,7 @@ var usageText = strings.Join([]string{
 	"  enable [--now]     Enable systemd boot startup for all managed runners",
 	"  disable [--now]    Disable systemd boot startup for all managed runners",
 	"  gpu                Check for NVIDIA GPUs and show resulting labels",
-	"  check              Check NVIDIA GPU, CUDA, Docker, and resulting labels",
+	"  check              Check NVIDIA GPU, CUDA, Docker, Buildx builder and resulting labels",
 	"  version            Print the ghrd version",
 	"  help [command]     Show help",
 	"",
@@ -295,7 +295,7 @@ func printCommandHelp(writer io.Writer, command string) bool {
 		fmt.Fprintln(writer, "Run nvidia-smi, print devices and CUDA version, and show GPU labels.")
 	case "check":
 		fmt.Fprintln(writer, "Usage: ghrd check")
-		fmt.Fprintln(writer, "Check NVIDIA GPU, CUDA, and Docker availability and show the labels ghrd would add.")
+		fmt.Fprintln(writer, "Check NVIDIA GPU, CUDA, Docker, shared Buildx builder config and show the labels ghrd would add.")
 	case "version":
 		fmt.Fprintln(writer, "Usage: ghrd version")
 		fmt.Fprintln(writer, "Print the ghrd version.")
@@ -398,6 +398,11 @@ func runCheck(configPath string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Docker: %s\n", report.Docker.Summary())
 	if report.Docker.Installed && !report.Docker.Available && report.Docker.Err != "" {
 		fmt.Fprintf(stdout, "Docker reason: %s\n", report.Docker.Err)
+	}
+	if cfg.Docker.SharedBuilder != "" {
+		fmt.Fprintf(stdout, "Docker Buildx builder: %s (managed by ghrd)\n", cfg.Docker.SharedBuilder)
+	} else {
+		fmt.Fprintln(stdout, "Docker Buildx builder: disabled")
 	}
 
 	includeGPU := cfg.GPU.Enabled && cfg.GPU.AddLabels

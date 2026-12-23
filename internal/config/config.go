@@ -27,6 +27,7 @@ const (
 var (
 	orgPattern     = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 	labelPattern   = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+	builderPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
 	versionPattern = regexp.MustCompile(`^[0-9]+.[0-9]+.[0-9]+(?:[-.][A-Za-z0-9.]+)?$`)
 	shaPattern     = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 )
@@ -36,6 +37,7 @@ type Config struct {
 	GitHub  GitHubConfig  `toml:"github"`
 	Runner  RunnerConfig  `toml:"runner"`
 	GPU     GPUConfig     `toml:"gpu"`
+	Docker  DockerConfig  `toml:"docker"`
 	Service ServiceConfig `toml:"service"`
 	Network NetworkConfig `toml:"network"`
 
@@ -67,6 +69,11 @@ type GPUConfig struct {
 	Enabled   bool `toml:"enabled"`
 	Require   bool `toml:"require"`
 	AddLabels bool `toml:"add_labels"`
+}
+
+// DockerConfig controls optional Docker resources managed by ghrd.
+type DockerConfig struct {
+	SharedBuilder string `toml:"shared_builder"`
 }
 
 // ServiceConfig controls systemd integration.
@@ -152,6 +159,7 @@ func (c *Config) finalize(baseDir string, toolCacheDefined bool) error {
 	c.Runner.WorkFolder = strings.TrimSpace(c.Runner.WorkFolder)
 	c.Runner.ToolCache = strings.TrimSpace(c.Runner.ToolCache)
 	c.Runner.DownloadSHA256 = strings.ToLower(strings.TrimSpace(c.Runner.DownloadSHA256))
+	c.Docker.SharedBuilder = strings.TrimSpace(c.Docker.SharedBuilder)
 	c.Service.Scope = strings.ToLower(strings.TrimSpace(c.Service.Scope))
 
 	if c.Runner.DownloadURL == "" {
@@ -240,6 +248,9 @@ func (c *Config) Validate() error {
 		if !labelPattern.MatchString(label) {
 			return fmt.Errorf("runner.extra_labels contains invalid label %q", label)
 		}
+	}
+	if c.Docker.SharedBuilder != "" && !builderPattern.MatchString(c.Docker.SharedBuilder) {
+		return fmt.Errorf("docker.shared_builder must be a valid Docker Buildx builder name (letters, digits, _, ., -)")
 	}
 	switch c.Service.Scope {
 	case "auto", "system", "user":

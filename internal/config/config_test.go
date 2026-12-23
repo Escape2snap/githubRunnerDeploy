@@ -179,6 +179,37 @@ func TestToolCacheConfig(t *testing.T) {
 	})
 }
 
+func TestDockerSharedBuilderConfig(t *testing.T) {
+	installDir := t.TempDir()
+	t.Run("default disabled", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, minimalConfig(t, installDir)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Docker.SharedBuilder != "" {
+			t.Fatalf("shared builder = %q, want disabled", cfg.Docker.SharedBuilder)
+		}
+	})
+	t.Run("name is trimmed", func(t *testing.T) {
+		body := minimalConfig(t, installDir) + "[docker]" + testNewline + "shared_builder = '  ghrd-shared  '" + testNewline
+		cfg, err := Load(writeConfig(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Docker.SharedBuilder != "ghrd-shared" {
+			t.Fatalf("shared builder = %q, want ghrd-shared", cfg.Docker.SharedBuilder)
+		}
+	})
+	for _, name := range []string{"bad name", "-leading", "builder/name", strings.Repeat("a", 64)} {
+		t.Run("reject "+name, func(t *testing.T) {
+			body := minimalConfig(t, installDir) + "[docker]" + testNewline + fmt.Sprintf("shared_builder = %q", name) + testNewline
+			if _, err := Load(writeConfig(t, body)); err == nil || !strings.Contains(err.Error(), "docker.shared_builder") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
 func TestUnknownKeyRejected(t *testing.T) {
 	body := strings.Replace(
 		minimalConfig(t, t.TempDir()),

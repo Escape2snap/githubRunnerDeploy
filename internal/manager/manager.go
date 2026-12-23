@@ -119,10 +119,11 @@ func (m *Manager) runnerDir(name string) (string, error) {
 
 func (m *Manager) spec(runner state.Runner) service.Spec {
 	return service.Spec{
-		Name:        runner.Name,
-		Description: "GitHub Actions runner " + runner.Name,
-		WorkingDir:  filepath.Join(m.cfg.RunnerRoot(), runner.Name),
-		ToolCache:   m.cfg.Runner.ToolCache,
+		Name:          runner.Name,
+		Description:   "GitHub Actions runner " + runner.Name,
+		WorkingDir:    filepath.Join(m.cfg.RunnerRoot(), runner.Name),
+		ToolCache:     m.cfg.Runner.ToolCache,
+		BuildxBuilder: m.cfg.Docker.SharedBuilder,
 	}
 }
 
@@ -146,6 +147,19 @@ func (m *Manager) ensureToolCache() error {
 	}
 	if err := os.Chmod(path, 0o700); err != nil {
 		return fmt.Errorf("secure shared tool cache %s: %w", path, err)
+	}
+	return nil
+}
+
+// ensureSharedBuilder makes sure the configured Docker Buildx builder exists
+// and is bootstrapped. An empty docker.shared_builder keeps ghrd Docker-neutral.
+func (m *Manager) ensureSharedBuilder(ctx context.Context) error {
+	name := m.cfg.Docker.SharedBuilder
+	if name == "" {
+		return nil
+	}
+	if err := docker.EnsureBuilder(ctx, name); err != nil {
+		return fmt.Errorf("ensure shared Docker Buildx builder %s: %w", name, err)
 	}
 	return nil
 }

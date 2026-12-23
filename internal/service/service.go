@@ -8,10 +8,11 @@ import (
 
 // Spec identifies one runner service.
 type Spec struct {
-	Name        string
-	Description string
-	WorkingDir  string
-	ToolCache   string
+	Name          string
+	Description   string
+	WorkingDir    string
+	ToolCache     string
+	BuildxBuilder string
 }
 
 // Manager is implemented by the platform service backend.

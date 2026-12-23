@@ -12,9 +12,10 @@ var testNewline = string(byte(10))
 
 func TestRenderUnit(t *testing.T) {
 	spec := Spec{
-		Name:       "example-org-runner-0123abcd-ac1d",
-		WorkingDir: "/var/lib/ghrd/runners/example-org-runner-0123abcd-ac1d",
-		ToolCache:  "/var/lib/ghrd/tool-cache",
+		Name:          "example-org-runner-0123abcd-ac1d",
+		WorkingDir:    "/var/lib/ghrd/runners/example-org-runner-0123abcd-ac1d",
+		ToolCache:     "/var/lib/ghrd/tool-cache",
+		BuildxBuilder: "ghrd-shared",
 	}
 	unit := renderUnit(spec, "system")
 	for _, want := range []string{
@@ -25,6 +26,7 @@ func TestRenderUnit(t *testing.T) {
 		"Environment=RUNNER_ALLOW_RUNASROOT=1",
 		`Environment="RUNNER_TOOL_CACHE=/var/lib/ghrd/tool-cache"`,
 		`Environment="AGENT_TOOLSDIRECTORY=/var/lib/ghrd/tool-cache"`,
+		`Environment="BUILDX_BUILDER=ghrd-shared"`,
 	} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("unit missing %q: %s", want, unit)
@@ -38,7 +40,8 @@ func TestRenderUnitWithoutToolCache(t *testing.T) {
 		WorkingDir: "/var/lib/ghrd/runners/example-org-runner-0123abcd-ac1d",
 	}
 	unit := renderUnit(spec, "system")
-	if strings.Contains(unit, "RUNNER_TOOL_CACHE") || strings.Contains(unit, "AGENT_TOOLSDIRECTORY") {
+	if strings.Contains(unit, "RUNNER_TOOL_CACHE") || strings.Contains(unit, "AGENT_TOOLSDIRECTORY") ||
+		strings.Contains(unit, "BUILDX_BUILDER") {
 		t.Fatalf("unit has tool cache env while disabled: %s", unit)
 	}
 }

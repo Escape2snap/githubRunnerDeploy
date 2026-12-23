@@ -28,6 +28,13 @@ download_url = "https://github.com/actions/runner/releases/download/v{version}/a
 # Optional: pin the archive SHA-256. Empty disables the checksum check.
 download_sha256 = ""
 
+[docker]
+# Optional persistent Docker Buildx builder managed by ghrd. When non-empty,
+# ghrd ensures this docker-container builder exists and injects
+# BUILDX_BUILDER=<name> into every managed runner service. Leave empty to keep
+# ghrd from touching Docker Buildx.
+shared_builder = "ghrd-shared"
+
 [gpu]
 # Run nvidia-smi when creating runners and expose GPU labels.
 enabled = true

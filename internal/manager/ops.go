@@ -22,6 +22,9 @@ func (m *Manager) Enable(ctx context.Context, now bool) error {
 	if err := m.ensureToolCache(); err != nil {
 		return err
 	}
+	if err := m.ensureSharedBuilder(ctx); err != nil {
+		return err
+	}
 	current, err := m.loadState()
 	if err != nil {
 		return err

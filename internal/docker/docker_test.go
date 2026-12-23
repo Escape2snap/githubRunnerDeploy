@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -83,5 +84,80 @@ func TestSummary(t *testing.T) {
 	}
 	if got := (Info{}).Summary(); got != "not installed" {
 		t.Fatalf("summary = %q", got)
+	}
+}
+
+func TestEnsureBuilderCreatesWhenMissing(t *testing.T) {
+	var calls [][]string
+	err := ensureBuilder(context.Background(), "ghrd-shared",
+		func(string) (string, error) { return "/usr/bin/docker", nil },
+		func(_ context.Context, path string, args ...string) ([]byte, error) {
+			calls = append(calls, append([]string{path}, args...))
+			if len(args) >= 3 && args[1] == "inspect" && args[2] == "ghrd-shared" && (len(args) == 3 || args[3] == "--bootstrap") {
+				if len(args) == 3 {
+					return []byte("ERROR: no builder \"ghrd-shared\" found"), errors.New("exit status 1")
+				}
+			}
+			if len(args) >= 2 && args[1] == "create" {
+				return []byte("Name: ghrd-shared"), nil
+			}
+			return nil, errors.New("unexpected docker call")
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 2 || calls[0][1] != "buildx" || calls[0][2] != "inspect" ||
+		calls[1][2] != "create" || calls[1][3] != "--name" || calls[1][4] != "ghrd-shared" {
+		t.Fatalf("calls = %v", calls)
+	}
+}
+
+func TestEnsureBuilderReusesExisting(t *testing.T) {
+	var calls int
+	err := ensureBuilder(context.Background(), "ghrd-shared",
+		func(string) (string, error) { return "/usr/bin/docker", nil },
+		func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			calls++
+			if len(args) == 3 && args[1] == "inspect" {
+				return []byte("Name: ghrd-shared"), nil
+			}
+			if len(args) == 4 && args[1] == "inspect" && args[2] == "--bootstrap" && args[3] == "ghrd-shared" {
+				return []byte("Name: ghrd-shared"), nil
+			}
+			return nil, errors.New("unexpected docker call")
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2 (inspect + inspect --bootstrap)", calls)
+	}
+}
+
+func TestEnsureBuilderErrors(t *testing.T) {
+	if err := ensureBuilder(context.Background(), "",
+		func(string) (string, error) { return "", errors.New("must not run") },
+		func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("must not run") },
+	); err != nil {
+		t.Fatalf("empty builder: %v", err)
+	}
+	err := ensureBuilder(context.Background(), "ghrd-shared",
+		func(string) (string, error) { return "", errors.New("not found") },
+		func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("must not run") },
+	)
+	if err == nil || !strings.Contains(err.Error(), "docker was not found") {
+		t.Fatalf("error = %v", err)
+	}
+	err = ensureBuilder(context.Background(), "ghrd-shared",
+		func(string) (string, error) { return "/usr/bin/docker", nil },
+		func(context.Context, string, ...string) ([]byte, error) {
+			return []byte("failed to boot builder"), errors.New("exit status 1")
+		},
+	)
+	if err == nil || !strings.Contains(err.Error(), "create Docker Buildx builder ghrd-shared") ||
+		!strings.Contains(err.Error(), "failed to boot builder") {
+		t.Fatalf("error = %v", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 )
 
 const checkTimeout = 5 * time.Second
+const builderTimeout = 2 * time.Minute
 
 // Info is the result of a Docker availability check.
 type Info struct {
@@ -57,6 +58,54 @@ func detect(ctx context.Context, lookPath lookPathFunc, run runFunc) Info {
 		return Info{Installed: true, Path: path, Err: "docker returned an empty server version"}
 	}
 	return Info{Installed: true, Available: true, Version: version, Path: path}
+}
+
+// EnsureBuilder makes sure a named docker-container Buildx builder exists and
+// is bootstrapped. It never removes the builder or its state volume, so layers
+// cached by one runner remain available to all runners on this host.
+func EnsureBuilder(ctx context.Context, name string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return ensureBuilder(ctx, name, exec.LookPath, func(ctx context.Context, path string, args ...string) ([]byte, error) {
+		command := exec.CommandContext(ctx, path, args...)
+		return command.CombinedOutput()
+	})
+}
+
+func ensureBuilder(ctx context.Context, name string, lookPath lookPathFunc, run runFunc) error {
+	if strings.TrimSpace(name) == "" {
+		return nil
+	}
+	path, err := lookPath("docker")
+	if err != nil {
+		return fmt.Errorf("docker was not found")
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, builderTimeout)
+	defer cancel()
+
+	_, inspectErr := run(checkCtx, path, "buildx", "inspect", name)
+	if inspectErr == nil {
+		output, bootstrapErr := run(checkCtx, path, "buildx", "inspect", "--bootstrap", name)
+		if bootstrapErr == nil {
+			return nil
+		}
+		return fmt.Errorf("bootstrap Docker Buildx builder %s: %s", name, commandMessage(output, bootstrapErr))
+	}
+
+	output, createErr := run(checkCtx, path, "buildx", "create", "--name", name, "--driver", "docker-container", "--bootstrap")
+	if createErr != nil {
+		return fmt.Errorf("create Docker Buildx builder %s: %s", name, commandMessage(output, createErr))
+	}
+	return nil
+}
+
+func commandMessage(output []byte, err error) string {
+	message := strings.TrimSpace(string(output))
+	if message == "" && err != nil {
+		message = err.Error()
+	}
+	return truncate(message, 500)
 }
 
 func lastLine(output []byte) string {

@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -83,7 +84,10 @@ func TestEnsureToolCacheDisabled(t *testing.T) {
 }
 
 func TestSpecIncludesSharedToolCache(t *testing.T) {
-	cfg := &config.Config{Runner: config.RunnerConfig{InstallDir: t.TempDir(), ToolCache: "/var/lib/ghrd/tool-cache"}}
+	cfg := &config.Config{
+		Runner: config.RunnerConfig{InstallDir: t.TempDir(), ToolCache: "/var/lib/ghrd/tool-cache"},
+		Docker: config.DockerConfig{SharedBuilder: "ghrd-shared"},
+	}
 	m := &Manager{cfg: cfg}
 	runner := state.Runner{Name: "example-org-runner-0123abcd-ac1d"}
 	spec := m.spec(runner)
@@ -92,6 +96,16 @@ func TestSpecIncludesSharedToolCache(t *testing.T) {
 	}
 	if spec.ToolCache != cfg.Runner.ToolCache {
 		t.Fatalf("tool cache = %q, want %q", spec.ToolCache, cfg.Runner.ToolCache)
+	}
+	if spec.BuildxBuilder != cfg.Docker.SharedBuilder {
+		t.Fatalf("buildx builder = %q, want %q", spec.BuildxBuilder, cfg.Docker.SharedBuilder)
+	}
+}
+
+func TestEnsureSharedBuilderDisabled(t *testing.T) {
+	m := &Manager{cfg: &config.Config{}}
+	if err := m.ensureSharedBuilder(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
 

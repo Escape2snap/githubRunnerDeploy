@@ -35,6 +35,9 @@ func (m *Manager) Start(ctx context.Context, count int) error {
 	if err := m.ensureToolCache(); err != nil {
 		return err
 	}
+	if err := m.ensureSharedBuilder(ctx); err != nil {
+		return err
+	}
 	current, err := m.loadState()
 	if err != nil {
 		return err
