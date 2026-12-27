@@ -49,7 +49,7 @@ add_labels = true
 # system: requires root and installs units in /etc/systemd/system.
 # user: installs units in the user config directory.
 scope = "auto"
-# Also enable boot startup when start creates or repairs a service.
+# Also enable boot startup when start ensures runner services.
 enable_on_start = false
 start_timeout = "2m"
 stop_timeout = "30s"
@@ -57,3 +57,7 @@ stop_timeout = "30s"
 [network]
 timeout = "60s"
 download_timeout = "15m"
+# Optional outbound HTTP proxy for GitHub API requests and runner downloads.
+# When set, ghrd also passes it to runner registration and runner systemd units
+# as HTTP_PROXY/HTTPS_PROXY. Leave empty to keep the environment-based behavior.
+proxy = ""

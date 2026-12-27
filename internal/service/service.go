@@ -13,6 +13,7 @@ type Spec struct {
 	WorkingDir    string
 	ToolCache     string
 	BuildxBuilder string
+	Proxy         string
 }
 
 // Manager is implemented by the platform service backend.
@@ -23,6 +24,7 @@ type Manager interface {
 	Remove(name string) error
 	Start(ctx context.Context, name string) error
 	Stop(ctx context.Context, name string) error
+	Restart(ctx context.Context, name string) error
 	Enable(ctx context.Context, name string) error
 	Disable(ctx context.Context, name string) error
 	Active(ctx context.Context, name string) (string, error)

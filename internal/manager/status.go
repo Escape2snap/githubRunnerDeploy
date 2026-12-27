@@ -34,6 +34,7 @@ func (m *Manager) Status(ctx context.Context) error {
 
 	writer := tabwriter.NewWriter(m.out, 0, 8, 2, ' ', 0)
 	fmt.Fprintln(writer, "NAME\tGITHUB\tBUSY\tSERVICE\tBOOT\tGPU\tID")
+	activeCount := 0
 	for _, runner := range sortedByNewest(current.Runners) {
 		githubState := "unknown"
 		busy := "-"
@@ -55,6 +56,8 @@ func (m *Manager) Status(ctx context.Context) error {
 		active, err := m.service.Active(ctx, runner.Name)
 		if err != nil {
 			active = "error"
+		} else if active == "active" {
+			activeCount++
 		}
 		boot, err := m.service.Enabled(ctx, runner.Name)
 		if err != nil {
@@ -78,10 +81,10 @@ func (m *Manager) Status(ctx context.Context) error {
 		return err
 	}
 	if apiErr != nil {
-		fmt.Fprintf(m.out, "managed runners: %d; organization state unavailable\n", len(current.Runners))
+		fmt.Fprintf(m.out, "managed runners: %d; active: %d; organization state unavailable\n", len(current.Runners), activeCount)
 		return apiErr
 	}
-	fmt.Fprintf(m.out, "managed runners: %d; organization total: %d\n", len(current.Runners), len(remote))
+	fmt.Fprintf(m.out, "managed runners: %d; active: %d; organization total: %d\n", len(current.Runners), activeCount, len(remote))
 	return nil
 }
 

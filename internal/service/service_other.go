@@ -42,6 +42,10 @@ func (m *unsupportedManager) Stop(context.Context, string) error {
 	return fmt.Errorf("runner service management is not implemented on this platform")
 }
 
+func (m *unsupportedManager) Restart(context.Context, string) error {
+	return fmt.Errorf("runner service management is not implemented on this platform")
+}
+
 func (m *unsupportedManager) Enable(context.Context, string) error {
 	return fmt.Errorf("runner service management is not implemented on this platform")
 }

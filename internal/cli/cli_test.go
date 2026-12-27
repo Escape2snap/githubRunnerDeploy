@@ -3,8 +3,11 @@ package cli
 import (
 	"bytes"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"example.com/ghrd/internal/manager"
 )
 
 func TestVersion(t *testing.T) {
@@ -24,7 +27,10 @@ func TestHelp(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code = %d", code)
 	}
-	if !strings.Contains(stdout.String(), "Usage:") || !strings.Contains(stdout.String(), "start [N]") {
+	if !strings.Contains(stdout.String(), "Usage:") || !strings.Contains(stdout.String(), "start [N|NAME...]") {
+		t.Fatalf("help = %s", stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "restart [all|NAME...]") {
 		t.Fatalf("help = %s", stdout.String())
 	}
 	if stdout.Len() > 3000 {
@@ -54,6 +60,19 @@ func TestCheckHelp(t *testing.T) {
 	}
 }
 
+func TestLifecycleCommandHelp(t *testing.T) {
+	for _, command := range []string{"start", "stop", "rm", "restart"} {
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{command, "--help"}, "dev", &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("%s: code = %d, stderr = %s", command, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "ghrd "+command) {
+			t.Fatalf("%s help = %q", command, stdout.String())
+		}
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"wat"}, "dev", &stdout, &stderr)
@@ -79,55 +98,99 @@ func TestMissingConfig(t *testing.T) {
 
 func TestParseStart(t *testing.T) {
 	tests := []struct {
-		args  []string
-		count int
-		ok    bool
+		args []string
+		want manager.Selection
+		ok   bool
 	}{
-		{nil, 1, true},
-		{[]string{"3"}, 3, true},
-		{[]string{"0"}, 0, false},
-		{[]string{"-1"}, 0, false},
-		{[]string{"a"}, 0, false},
-		{[]string{"1", "2"}, 0, false},
+		{nil, manager.Selection{Kind: manager.SelectCount, Count: 1}, true},
+		{[]string{"3"}, manager.Selection{Kind: manager.SelectCount, Count: 3}, true},
+		{[]string{"0"}, manager.Selection{}, false},
+		{[]string{"-1"}, manager.Selection{}, false},
+		{[]string{"a"}, manager.Selection{Kind: manager.SelectNames, Names: []string{"a"}}, true},
+		{[]string{"a", "b"}, manager.Selection{Kind: manager.SelectNames, Names: []string{"a", "b"}}, true},
+		{[]string{"1", "2"}, manager.Selection{}, false},
+		{[]string{"1", "a"}, manager.Selection{}, false},
 	}
 	for _, test := range tests {
-		count, err := parseStart(test.args)
+		got, err := parseStart(test.args)
 		if test.ok && err != nil {
 			t.Fatalf("%v: %v", test.args, err)
 		}
 		if !test.ok && err == nil {
 			t.Fatalf("%v: expected error", test.args)
 		}
-		if test.ok && count != test.count {
-			t.Fatalf("%v: count = %d", test.args, count)
+		if test.ok && !reflect.DeepEqual(got, test.want) {
+			t.Fatalf("%v: selection = %+v, want %+v", test.args, got, test.want)
 		}
 	}
 }
 
 func TestParseStop(t *testing.T) {
 	tests := []struct {
-		args  []string
-		count int
-		ok    bool
+		args []string
+		want manager.Selection
+		ok   bool
 	}{
-		{nil, 0, true},
-		{[]string{"all"}, 0, true},
-		{[]string{"ALL"}, 0, true},
-		{[]string{"2"}, 2, true},
-		{[]string{"0"}, 0, false},
-		{[]string{"x"}, 0, false},
-		{[]string{"1", "2"}, 0, false},
+		{nil, manager.Selection{Kind: manager.SelectAll}, true},
+		{[]string{"all"}, manager.Selection{Kind: manager.SelectAll}, true},
+		{[]string{"ALL"}, manager.Selection{Kind: manager.SelectAll}, true},
+		{[]string{"2"}, manager.Selection{Kind: manager.SelectCount, Count: 2}, true},
+		{[]string{"0"}, manager.Selection{}, false},
+		{[]string{"-1"}, manager.Selection{}, false},
+		{[]string{"x"}, manager.Selection{Kind: manager.SelectNames, Names: []string{"x"}}, true},
+		{[]string{"x", "y"}, manager.Selection{Kind: manager.SelectNames, Names: []string{"x", "y"}}, true},
+		{[]string{"1", "2"}, manager.Selection{}, false},
+		{[]string{"1", "x"}, manager.Selection{}, false},
+		{[]string{"all", "x"}, manager.Selection{}, false},
 	}
 	for _, test := range tests {
-		count, err := parseStop(test.args)
+		got, err := parseStop(test.args)
 		if test.ok && err != nil {
 			t.Fatalf("%v: %v", test.args, err)
 		}
 		if !test.ok && err == nil {
 			t.Fatalf("%v: expected error", test.args)
 		}
-		if test.ok && count != test.count {
-			t.Fatalf("%v: count = %d", test.args, count)
+		if test.ok && !reflect.DeepEqual(got, test.want) {
+			t.Fatalf("%v: selection = %+v, want %+v", test.args, got, test.want)
+		}
+	}
+}
+
+func TestParseRemoveCommandNameInErrors(t *testing.T) {
+	if _, err := parseRemove([]string{"0"}); err == nil || !strings.Contains(err.Error(), "rm count") {
+		t.Fatalf("error = %v", err)
+	}
+	if _, err := parseRemove([]string{"all", "x"}); err == nil || !strings.Contains(err.Error(), "rm cannot") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestParseRestart(t *testing.T) {
+	tests := []struct {
+		args []string
+		want manager.Selection
+		ok   bool
+	}{
+		{nil, manager.Selection{Kind: manager.SelectAll}, true},
+		{[]string{"all"}, manager.Selection{Kind: manager.SelectAll}, true},
+		{[]string{"ALL"}, manager.Selection{Kind: manager.SelectAll}, true},
+		{[]string{"2"}, manager.Selection{}, false},
+		{[]string{"a"}, manager.Selection{Kind: manager.SelectNames, Names: []string{"a"}}, true},
+		{[]string{"a", "b"}, manager.Selection{Kind: manager.SelectNames, Names: []string{"a", "b"}}, true},
+		{[]string{"all", "a"}, manager.Selection{}, false},
+		{[]string{"a", "2"}, manager.Selection{}, false},
+	}
+	for _, test := range tests {
+		got, err := parseRestart(test.args)
+		if test.ok && err != nil {
+			t.Fatalf("%v: %v", test.args, err)
+		}
+		if !test.ok && err == nil {
+			t.Fatalf("%v: expected error", test.args)
+		}
+		if test.ok && !reflect.DeepEqual(got, test.want) {
+			t.Fatalf("%v: selection = %+v, want %+v", test.args, got, test.want)
 		}
 	}
 }
@@ -158,6 +221,9 @@ func TestParseNowFlag(t *testing.T) {
 	}
 	if _, err := parseNowFlag("enable", []string{"unexpected"}); err == nil {
 		t.Fatal("expected positional argument error")
+	}
+	if _, err := parseNowFlag("enable", []string{"--nope"}); err == nil {
+		t.Fatal("expected unknown flag error")
 	}
 }
 

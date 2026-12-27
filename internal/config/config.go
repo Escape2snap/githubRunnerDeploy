@@ -84,10 +84,11 @@ type ServiceConfig struct {
 	StopTimeout   string `toml:"stop_timeout"`
 }
 
-// NetworkConfig controls HTTP timeouts.
+// NetworkConfig controls HTTP timeouts and the optional outbound proxy.
 type NetworkConfig struct {
 	Timeout         string `toml:"timeout"`
 	DownloadTimeout string `toml:"download_timeout"`
+	Proxy           string `toml:"proxy"`
 }
 
 // Defaults returns configuration defaults for the current machine and user.
@@ -161,6 +162,7 @@ func (c *Config) finalize(baseDir string, toolCacheDefined bool) error {
 	c.Runner.DownloadSHA256 = strings.ToLower(strings.TrimSpace(c.Runner.DownloadSHA256))
 	c.Docker.SharedBuilder = strings.TrimSpace(c.Docker.SharedBuilder)
 	c.Service.Scope = strings.ToLower(strings.TrimSpace(c.Service.Scope))
+	c.Network.Proxy = strings.TrimSpace(c.Network.Proxy)
 
 	if c.Runner.DownloadURL == "" {
 		c.Runner.DownloadURL = defaultDownloadURL(c.Runner.Version)
@@ -267,6 +269,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if _, err := c.DownloadTimeout(); err != nil {
+		return err
+	}
+	if _, err := c.ProxyURL(); err != nil {
 		return err
 	}
 	if c.GPU.Require && !c.GPU.Enabled {
@@ -376,6 +381,22 @@ func (c *Config) StopTimeout() (time.Duration, error) {
 // DownloadTimeout returns the configured runner download timeout.
 func (c *Config) DownloadTimeout() (time.Duration, error) {
 	return parseDuration("network.download_timeout", c.Network.DownloadTimeout, DefaultDownloadTimeout)
+}
+
+// ProxyURL returns the configured outbound HTTP proxy, or nil when none is set.
+func (c *Config) ProxyURL() (*url.URL, error) {
+	raw := strings.TrimSpace(c.Network.Proxy)
+	if raw == "" {
+		return nil, nil
+	}
+	if err := validateHTTPURL("network.proxy", raw); err != nil {
+		return nil, err
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("network.proxy is not a valid URL: %w", err)
+	}
+	return parsed, nil
 }
 
 func parseDuration(name, value string, fallback time.Duration) (time.Duration, error) {

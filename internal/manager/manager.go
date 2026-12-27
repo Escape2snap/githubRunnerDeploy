@@ -76,11 +76,34 @@ func (m *Manager) Service() service.Manager {
 	return m.service
 }
 
+func (m *Manager) httpClient(timeout time.Duration) (*http.Client, error) {
+	proxyURL, err := m.cfg.ProxyURL()
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: timeout}
+	if proxyURL == nil {
+		return client, nil
+	}
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, fmt.Errorf("default HTTP transport is not *http.Transport")
+	}
+	cloned := transport.Clone()
+	cloned.Proxy = http.ProxyURL(proxyURL)
+	client.Transport = cloned
+	return client, nil
+}
+
 func (m *Manager) githubClient() (*github.Client, error) {
 	if err := m.cfg.ValidateGitHub(); err != nil {
 		return nil, err
 	}
 	timeout, err := m.cfg.APIHTTPTimeout()
+	if err != nil {
+		return nil, err
+	}
+	client, err := m.httpClient(timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +113,7 @@ func (m *Manager) githubClient() (*github.Client, error) {
 		Token:        m.cfg.GitHub.Token,
 		APIVersion:   m.cfg.GitHub.APIVersion,
 		UserAgent:    "ghrd/" + m.version,
-		HTTPClient:   &http.Client{Timeout: timeout},
+		HTTPClient:   client,
 	})
 }
 
@@ -124,7 +147,38 @@ func (m *Manager) spec(runner state.Runner) service.Spec {
 		WorkingDir:    filepath.Join(m.cfg.RunnerRoot(), runner.Name),
 		ToolCache:     m.cfg.Runner.ToolCache,
 		BuildxBuilder: m.cfg.Docker.SharedBuilder,
+		Proxy:         m.cfg.Network.Proxy,
 	}
+}
+
+var proxyEnvKeys = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
+
+func withProxyEnv(env []string, proxy string) []string {
+	proxy = strings.TrimSpace(proxy)
+	if proxy == "" {
+		return env
+	}
+	filtered := make([]string, 0, len(env)+len(proxyEnvKeys))
+	for _, entry := range env {
+		name := entry
+		if index := strings.IndexByte(entry, '='); index >= 0 {
+			name = entry[:index]
+		}
+		keep := true
+		for _, key := range proxyEnvKeys {
+			if strings.EqualFold(name, key) {
+				keep = false
+				break
+			}
+		}
+		if keep {
+			filtered = append(filtered, entry)
+		}
+	}
+	for _, key := range proxyEnvKeys {
+		filtered = append(filtered, key+"="+proxy)
+	}
+	return filtered
 }
 
 // ensureToolCache creates the shared runner tool cache directory when enabled.
@@ -169,12 +223,16 @@ func (m *Manager) installer() (*install.Installer, error) {
 	if err != nil {
 		return nil, err
 	}
+	client, err := m.httpClient(timeout)
+	if err != nil {
+		return nil, err
+	}
 	return &install.Installer{
 		Root:        m.cfg.Runner.InstallDir,
 		Version:     m.cfg.Runner.Version,
 		DownloadURL: m.cfg.Runner.DownloadURL,
 		SHA256:      m.cfg.Runner.DownloadSHA256,
-		HTTPClient:  &http.Client{Timeout: timeout},
+		HTTPClient:  client,
 		Out:         m.out,
 	}, nil
 }

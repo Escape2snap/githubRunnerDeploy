@@ -223,6 +223,40 @@ func TestUnknownKeyRejected(t *testing.T) {
 	}
 }
 
+func TestProxyConfig(t *testing.T) {
+	installDir := t.TempDir()
+	cfg, err := Load(writeConfig(t, minimalConfig(t, installDir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Network.Proxy != "" {
+		t.Fatalf("default proxy = %q, want empty", cfg.Network.Proxy)
+	}
+	if parsed, err := cfg.ProxyURL(); err != nil || parsed != nil {
+		t.Fatalf("default ProxyURL = %v, err = %v", parsed, err)
+	}
+	body := minimalConfig(t, installDir) + "[network]" + testNewline + "proxy = '  http://127.0.0.1:7890  '" + testNewline
+	cfg, err = Load(writeConfig(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Network.Proxy != "http://127.0.0.1:7890" {
+		t.Fatalf("proxy = %q", cfg.Network.Proxy)
+	}
+	parsed, err := cfg.ProxyURL()
+	if err != nil || parsed == nil || parsed.Scheme != "http" || parsed.Host != "127.0.0.1:7890" {
+		t.Fatalf("ProxyURL = %v, err = %v", parsed, err)
+	}
+	for _, value := range []string{"ftp://127.0.0.1:21", "http://", "not a url"} {
+		t.Run("reject "+value, func(t *testing.T) {
+			body := minimalConfig(t, installDir) + "[network]" + testNewline + fmt.Sprintf("proxy = %q", value) + testNewline
+			if _, err := Load(writeConfig(t, body)); err == nil || !strings.Contains(err.Error(), "network.proxy") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
 func TestValidationErrors(t *testing.T) {
 	installDir := t.TempDir()
 	tests := []struct {
