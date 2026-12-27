@@ -49,7 +49,7 @@ add_labels = true
 # system: requires root and installs units in /etc/systemd/system.
 # user: installs units in the user config directory.
 scope = "auto"
-# Also enable boot startup when start creates or repairs a service.
+# Also enable boot startup when start ensures runner services.
 enable_on_start = false
 start_timeout = "2m"
 stop_timeout = "30s"
