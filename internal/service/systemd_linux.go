@@ -121,6 +121,11 @@ func (m *systemdManager) Stop(ctx context.Context, name string) error {
 	return err
 }
 
+func (m *systemdManager) Restart(ctx context.Context, name string) error {
+	_, err := m.run(ctx, "restart", m.unitName(name))
+	return err
+}
+
 func (m *systemdManager) Enable(ctx context.Context, name string) error {
 	_, err := m.run(ctx, "enable", m.unitName(name))
 	return err

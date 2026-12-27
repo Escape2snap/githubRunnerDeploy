@@ -17,11 +17,16 @@ import (
 	"example.com/ghrd/internal/state"
 )
 
-// Start ensures that exactly count managed runners are registered and running.
-// It repairs stopped services and creates new registrations when needed.
-func (m *Manager) Start(ctx context.Context, count int) error {
-	if count < 1 {
-		return fmt.Errorf("runner count must be at least 1")
+// Start ensures that at least the selected number of managed runners are active.
+// A count target starts stopped registrations first and creates new runners only
+// when needed. Named targets start only the named runners. Start never stops an
+// already active runner.
+func (m *Manager) Start(ctx context.Context, selection Selection) error {
+	if err := validateSelection(selection); err != nil {
+		return err
+	}
+	if selection.Kind == SelectAll {
+		return fmt.Errorf("start requires a runner count or runner names")
 	}
 	if err := m.service.Available(); err != nil {
 		return err
@@ -42,41 +47,66 @@ func (m *Manager) Start(ctx context.Context, count int) error {
 	if err != nil {
 		return err
 	}
-	if len(current.Runners) > count {
-		return fmt.Errorf("already managing %d runners, which is more than requested %d; use stop first", len(current.Runners), count)
-	}
 
-	for _, runner := range sortedByNewest(current.Runners) {
-		dir, err := m.runnerDir(runner.Name)
+	if selection.Kind == SelectNames {
+		targets, err := selectNamed(current, selection.Names)
 		if err != nil {
 			return err
 		}
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			return fmt.Errorf("runner %s has no local directory %s; use stop to clean it up", runner.Name, dir)
-		}
-		if err := m.service.Ensure(m.spec(runner)); err != nil {
-			return fmt.Errorf("install service for %s: %w", runner.Name, err)
-		}
-		if m.cfg.Service.EnableOnStart {
-			if err := m.service.Enable(ctx, runner.Name); err != nil {
-				return fmt.Errorf("enable service for %s: %w", runner.Name, err)
+		for _, runner := range targets {
+			if err := m.ensureRunnerUnit(ctx, runner); err != nil {
+				return err
 			}
-		}
-		status, err := m.service.Active(ctx, runner.Name)
-		if err != nil {
-			return fmt.Errorf("check service for %s: %w", runner.Name, err)
-		}
-		if status != "active" {
+			status, err := m.service.Active(ctx, runner.Name)
+			if err != nil {
+				return fmt.Errorf("check service for %s: %w", runner.Name, err)
+			}
+			if status == "active" {
+				fmt.Fprintf(m.out, "%s is already active\n", runner.Name)
+				continue
+			}
 			if err := m.startService(ctx, runner); err != nil {
 				return fmt.Errorf("start service for %s: %w", runner.Name, err)
 			}
 			fmt.Fprintf(m.out, "started existing runner %s\n", runner.Name)
 		}
+		return nil
 	}
 
-	need := count - len(current.Runners)
+	active := 0
+	var inactive []state.Runner
+	for _, runner := range sortedByNewest(current.Runners) {
+		if err := m.ensureRunnerUnit(ctx, runner); err != nil {
+			return err
+		}
+		status, err := m.service.Active(ctx, runner.Name)
+		if err != nil {
+			return fmt.Errorf("check service for %s: %w", runner.Name, err)
+		}
+		if status == "active" {
+			active++
+			continue
+		}
+		inactive = append(inactive, runner)
+	}
+	if active >= selection.Count {
+		fmt.Fprintf(m.out, "%d runner(s) active (target %d, registered %d)\n", active, selection.Count, len(current.Runners))
+		return nil
+	}
+
+	need := selection.Count - active
+	for _, runner := range inactive {
+		if need == 0 {
+			break
+		}
+		if err := m.startService(ctx, runner); err != nil {
+			return fmt.Errorf("start service for %s: %w", runner.Name, err)
+		}
+		fmt.Fprintf(m.out, "started existing runner %s\n", runner.Name)
+		need--
+	}
 	if need == 0 {
-		fmt.Fprintf(m.out, "%d managed runner(s) already online\n", count)
+		fmt.Fprintf(m.out, "%d runner(s) active (target %d, registered %d)\n", selection.Count, selection.Count, len(current.Runners))
 		return nil
 	}
 
@@ -111,7 +141,26 @@ func (m *Manager) Start(ctx context.Context, count int) error {
 			return err
 		}
 	}
-	fmt.Fprintf(m.out, "%d managed runner(s) online\n", len(current.Runners))
+	fmt.Fprintf(m.out, "%d runner(s) active (target %d, registered %d)\n", selection.Count, selection.Count, len(current.Runners))
+	return nil
+}
+
+func (m *Manager) ensureRunnerUnit(ctx context.Context, runner state.Runner) error {
+	dir, err := m.runnerDir(runner.Name)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("runner %s has no local directory %s; use rm to clean it up", runner.Name, dir)
+	}
+	if err := m.service.Ensure(m.spec(runner)); err != nil {
+		return fmt.Errorf("install service for %s: %w", runner.Name, err)
+	}
+	if m.cfg.Service.EnableOnStart {
+		if err := m.service.Enable(ctx, runner.Name); err != nil {
+			return fmt.Errorf("enable service for %s: %w", runner.Name, err)
+		}
+	}
 	return nil
 }
 

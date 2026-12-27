@@ -27,8 +27,10 @@ var usageText = strings.Join([]string{
 	"",
 	"Commands:",
 	"  ps                 Show managed runners and their current states",
-	"  start [N]          Ensure N managed runners are registered and online (default 1)",
-	"  stop [N|all]       Remove the newest N managed runners, or all (default all)",
+	"  start [N|NAME...]  Ensure at least N runners are active, or start named runners (default 1)",
+	"  stop [N|all|NAME...] Stop the newest N active runners, named runners, or all (default all)",
+	"  rm [N|all|NAME...] Remove the newest N registered runners, named runners, or all (default all)",
+	"  restart [all|NAME...] Restart all managed runners or named runners",
 	"  enable [--now]     Enable systemd boot startup for all managed runners",
 	"  disable [--now]    Disable systemd boot startup for all managed runners",
 	"  gpu                Check for NVIDIA GPUs and show resulting labels",
@@ -42,11 +44,14 @@ var usageText = strings.Join([]string{
 	"      --version      Print the ghrd version",
 	"",
 	"Runner lifecycle:",
-	"  start N is an absolute target. It repairs existing services and creates",
-	"  registrations until N runners are managed. stop unregisters runners from",
-	"  GitHub, which revokes their runner credentials, and removes local services.",
-	"  enable and disable control boot startup only; disable --now stops services",
-	"  without unregistering them.",
+	"  start N ensures at least N runners are active: it starts stopped",
+	"  registrations first and creates new runners only when needed. stop N stops",
+	"  the newest N active instances and keeps their GitHub registrations. rm N",
+	"  unregisters and removes the newest N managed runners, revoking their",
+	"  credentials. restart starts or restarts the selected runners without",
+	"  changing registrations. enable and disable control boot startup only;",
+	"  disable --now stops services and keeps registrations. Counts and runner",
+	"  names are alternatives; counts cannot be combined with names.",
 	"",
 }, "\n")
 
@@ -133,21 +138,37 @@ func Run(args []string, version string, stdout, stderr io.Writer) int {
 	case "ps":
 		err = mgr.Status(ctx)
 	case "start":
-		var count int
-		count, err = parseStart(options.args)
+		var selection manager.Selection
+		selection, err = parseStart(options.args)
 		if err != nil {
 			fmt.Fprintf(stderr, "ghrd: %v\n", err)
 			return 2
 		}
-		err = mgr.Start(ctx, count)
+		err = mgr.Start(ctx, selection)
 	case "stop":
-		var count int
-		count, err = parseStop(options.args)
+		var selection manager.Selection
+		selection, err = parseStop(options.args)
 		if err != nil {
 			fmt.Fprintf(stderr, "ghrd: %v\n", err)
 			return 2
 		}
-		err = mgr.Stop(ctx, count)
+		err = mgr.Stop(ctx, selection)
+	case "rm":
+		var selection manager.Selection
+		selection, err = parseRemove(options.args)
+		if err != nil {
+			fmt.Fprintf(stderr, "ghrd: %v\n", err)
+			return 2
+		}
+		err = mgr.Remove(ctx, selection)
+	case "restart":
+		var selection manager.Selection
+		selection, err = parseRestart(options.args)
+		if err != nil {
+			fmt.Fprintf(stderr, "ghrd: %v\n", err)
+			return 2
+		}
+		err = mgr.Restart(ctx, selection)
 	case "enable":
 		var now bool
 		now, err = parseNowFlag("enable", options.args)
@@ -174,7 +195,7 @@ func Run(args []string, version string, stdout, stderr io.Writer) int {
 
 func knownCommand(command string) bool {
 	switch command {
-	case "ps", "start", "stop", "enable", "disable", "gpu", "check", "version", "help":
+	case "ps", "start", "stop", "rm", "restart", "enable", "disable", "gpu", "check", "version", "help":
 		return true
 	default:
 		return false
@@ -222,32 +243,84 @@ func parseGlobal(args []string) (globalOptions, bool, error) {
 	return globalOptions{}, true, nil
 }
 
-func parseStart(args []string) (int, error) {
-	if len(args) > 1 {
-		return 0, fmt.Errorf("start accepts at most one runner count")
+func countArg(value string) (int, bool) {
+	count, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, false
 	}
-	if len(args) == 0 {
-		return 1, nil
-	}
-	count, err := strconv.Atoi(args[0])
-	if err != nil || count < 1 {
-		return 0, fmt.Errorf("runner count must be a positive integer")
-	}
-	return count, nil
+	return count, true
 }
 
-func parseStop(args []string) (int, error) {
-	if len(args) > 1 {
-		return 0, fmt.Errorf("stop accepts a count or all")
+func parseStart(args []string) (manager.Selection, error) {
+	if len(args) == 0 {
+		return manager.Selection{Kind: manager.SelectCount, Count: 1}, nil
 	}
-	if len(args) == 0 || strings.EqualFold(args[0], "all") {
-		return 0, nil
+	if len(args) == 1 {
+		if count, ok := countArg(args[0]); ok {
+			if count < 1 {
+				return manager.Selection{}, fmt.Errorf("runner count must be a positive integer")
+			}
+			return manager.Selection{Kind: manager.SelectCount, Count: count}, nil
+		}
 	}
-	count, err := strconv.Atoi(args[0])
-	if err != nil || count < 1 {
-		return 0, fmt.Errorf("stop count must be a positive integer or all")
+	for _, arg := range args {
+		if _, ok := countArg(arg); ok {
+			return manager.Selection{}, fmt.Errorf("runner count cannot be combined with runner names")
+		}
 	}
-	return count, nil
+	return manager.Selection{Kind: manager.SelectNames, Names: args}, nil
+}
+
+func parseStop(args []string) (manager.Selection, error) {
+	return parseStopLike(args, "stop")
+}
+
+func parseRemove(args []string) (manager.Selection, error) {
+	return parseStopLike(args, "rm")
+}
+
+func parseStopLike(args []string, command string) (manager.Selection, error) {
+	if len(args) == 0 {
+		return manager.Selection{Kind: manager.SelectAll}, nil
+	}
+	if len(args) == 1 {
+		if strings.EqualFold(args[0], "all") {
+			return manager.Selection{Kind: manager.SelectAll}, nil
+		}
+		if count, ok := countArg(args[0]); ok {
+			if count < 1 {
+				return manager.Selection{}, fmt.Errorf("%s count must be a positive integer or all", command)
+			}
+			return manager.Selection{Kind: manager.SelectCount, Count: count}, nil
+		}
+	}
+	for _, arg := range args {
+		if strings.EqualFold(arg, "all") {
+			return manager.Selection{}, fmt.Errorf("%s cannot combine all with runner names", command)
+		}
+		if _, ok := countArg(arg); ok {
+			return manager.Selection{}, fmt.Errorf("%s count cannot be combined with runner names", command)
+		}
+	}
+	return manager.Selection{Kind: manager.SelectNames, Names: args}, nil
+}
+
+func parseRestart(args []string) (manager.Selection, error) {
+	if len(args) == 0 {
+		return manager.Selection{Kind: manager.SelectAll}, nil
+	}
+	if len(args) == 1 && strings.EqualFold(args[0], "all") {
+		return manager.Selection{Kind: manager.SelectAll}, nil
+	}
+	for _, arg := range args {
+		if _, ok := countArg(arg); ok {
+			return manager.Selection{}, fmt.Errorf("restart accepts runner names or all, not a runner count")
+		}
+		if strings.EqualFold(arg, "all") {
+			return manager.Selection{}, fmt.Errorf("restart cannot combine all with runner names")
+		}
+	}
+	return manager.Selection{Kind: manager.SelectNames, Names: args}, nil
 }
 
 func parseNowFlag(command string, args []string) (bool, error) {
@@ -278,12 +351,21 @@ func printCommandHelp(writer io.Writer, command string) bool {
 		fmt.Fprintln(writer, "Usage: ghrd ps")
 		fmt.Fprintln(writer, "Show managed runners, GitHub status, systemd status, boot state, and GPU state.")
 	case "start":
-		fmt.Fprintln(writer, "Usage: ghrd start [N]")
-		fmt.Fprintln(writer, "Ensure exactly N managed runners are registered and running (default 1).")
+		fmt.Fprintln(writer, "Usage: ghrd start [N|NAME...]")
+		fmt.Fprintln(writer, "Ensure at least N runners are active, or start named stopped runners (default N=1).")
+		fmt.Fprintln(writer, "Start does not stop active runners or remove registrations.")
 	case "stop":
-		fmt.Fprintln(writer, "Usage: ghrd stop [N|all]")
-		fmt.Fprintln(writer, "Stop and unregister the newest N managed runners, or all when omitted.")
-		fmt.Fprintln(writer, "Unregistering deletes the GitHub runner and revokes its runner token.")
+		fmt.Fprintln(writer, "Usage: ghrd stop [N|all|NAME...]")
+		fmt.Fprintln(writer, "Stop the newest N active runners, named runners, or all (default all).")
+		fmt.Fprintln(writer, "Registrations and local runner files are kept.")
+	case "rm":
+		fmt.Fprintln(writer, "Usage: ghrd rm [N|all|NAME...]")
+		fmt.Fprintln(writer, "Unregister and remove the newest N managed runners, named runners, or all (default all).")
+		fmt.Fprintln(writer, "Removing a runner revokes its GitHub runner token.")
+	case "restart":
+		fmt.Fprintln(writer, "Usage: ghrd restart [all|NAME...]")
+		fmt.Fprintln(writer, "Restart all managed runners or the named runners (default all).")
+		fmt.Fprintln(writer, "Stopped runners are started; registrations are unchanged.")
 	case "enable":
 		fmt.Fprintln(writer, "Usage: ghrd enable [--now]")
 		fmt.Fprintln(writer, "Enable systemd boot startup for every managed runner. --now also starts them.")

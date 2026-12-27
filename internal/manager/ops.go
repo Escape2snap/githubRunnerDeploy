@@ -116,7 +116,7 @@ func (m *Manager) Disable(ctx context.Context, now bool) error {
 		}
 	}
 	if now {
-		fmt.Fprintln(m.out, "note: runners remain registered; use ghrd stop to remove them from GitHub")
+		fmt.Fprintln(m.out, "note: runners remain registered; use ghrd rm to remove them from GitHub")
 	}
 	return errorList(errs)
 }
