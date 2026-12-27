@@ -269,6 +269,11 @@ func renderUnit(spec Spec, scope string) string {
 	if spec.BuildxBuilder != "" {
 		lines = append(lines, "Environment="+systemdQuote("BUILDX_BUILDER="+spec.BuildxBuilder))
 	}
+	if proxy := strings.TrimSpace(spec.Proxy); proxy != "" {
+		for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+			lines = append(lines, "Environment="+systemdQuote(name+"="+proxy))
+		}
+	}
 	lines = append(lines,
 		"Restart=on-failure",
 		"RestartSec=5",

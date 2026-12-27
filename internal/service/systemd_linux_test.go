@@ -63,6 +63,25 @@ func TestRenderUnitToolCacheEscaping(t *testing.T) {
 	}
 }
 
+func TestRenderUnitProxy(t *testing.T) {
+	spec := Spec{
+		Name:       "example-org-runner-0123abcd-ac1d",
+		WorkingDir: "/var/lib/ghrd/runners/example-org-runner-0123abcd-ac1d",
+		Proxy:      "http://127.0.0.1:7890",
+	}
+	unit := renderUnit(spec, "system")
+	for _, want := range []string{
+		`Environment="HTTP_PROXY=http://127.0.0.1:7890"`,
+		`Environment="HTTPS_PROXY=http://127.0.0.1:7890"`,
+		`Environment="http_proxy=http://127.0.0.1:7890"`,
+		`Environment="https_proxy=http://127.0.0.1:7890"`,
+	} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("unit missing %q: %s", want, unit)
+		}
+	}
+}
+
 func TestRenderUnitUserAndEscaping(t *testing.T) {
 	description := "runner 100%" + testNewline + "with newline"
 	spec := Spec{

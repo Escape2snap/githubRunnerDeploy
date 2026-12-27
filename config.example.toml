@@ -57,3 +57,7 @@ stop_timeout = "30s"
 [network]
 timeout = "60s"
 download_timeout = "15m"
+# Optional outbound HTTP proxy for GitHub API requests and runner downloads.
+# When set, ghrd also passes it to runner registration and runner systemd units
+# as HTTP_PROXY/HTTPS_PROXY. Leave empty to keep the environment-based behavior.
+proxy = ""

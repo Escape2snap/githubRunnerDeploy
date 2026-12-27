@@ -283,7 +283,7 @@ func (m *Manager) configure(ctx context.Context, dir, name, token string, labels
 	defer cancel()
 	cmd := exec.CommandContext(configCtx, configPath, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "RUNNER_ALLOW_RUNASROOT=1")
+	cmd.Env = withProxyEnv(append(os.Environ(), "RUNNER_ALLOW_RUNASROOT=1"), m.cfg.Network.Proxy)
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output

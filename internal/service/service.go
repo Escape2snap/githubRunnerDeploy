@@ -13,6 +13,7 @@ type Spec struct {
 	WorkingDir    string
 	ToolCache     string
 	BuildxBuilder string
+	Proxy         string
 }
 
 // Manager is implemented by the platform service backend.
